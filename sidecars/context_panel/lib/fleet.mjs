@@ -309,12 +309,28 @@ export class FleetStore {
           for (const entry of extractSubagentList(content)) manageEntries.push({ parentId: id, ...entry });
         }
         const calls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
+        const hasSubagentCall = calls.some(call => call?.name === 'invoke_subagent');
+        const parallelChildIds = [];
+        if (hasSubagentCall) {
+          for (let j = i + 1; j < steps.length; j++) {
+            const nextStep = steps[j];
+            if (nextStep?.type === 'PLANNER_RESPONSE' || nextStep?.type === 'USER_INPUT' || nextStep?.type === 'CHECKPOINT') {
+              break;
+            }
+            if (extractMessage(nextStep)) continue;
+            for (const cid of collectConversationIds(nextStep?.content || '')) {
+              if (!parallelChildIds.includes(cid)) parallelChildIds.push(cid);
+            }
+          }
+        }
+        let subagentCallIdx = 0;
         for (const call of calls) {
           if (!call || typeof call.name !== 'string') continue;
           const args = parseArgs(call.args);
           const ts = toMs(step.created_at);
           if (call.name === 'invoke_subagent') {
-            const nextIds = collectConversationIds(steps[i + 1]?.content || '');
+            const childId = parallelChildIds[subagentCallIdx] || '';
+            subagentCallIdx++;
             delegations.push({
               parentId: id,
               ts,
@@ -322,7 +338,7 @@ export class FleetStore {
               role: args.Role || '',
               type: args.TypeName || '',
               model: args.Model || '',
-              childId: nextIds[0] || '',
+              childId,
             });
           } else if (call.name === 'send_message') {
             const recipient = String(args.Recipient || '').trim().split(/\s+/)[0];
@@ -390,7 +406,7 @@ export class FleetStore {
       const candidates = nodes.filter(node =>
         node.parentId === delegation.parentId &&
         !claimed.has(node.id) &&
-        (!delegation.type || !node.agentName || node.agentName === delegation.type)
+        (!delegation.type || !node.agentName || node.agentName === delegation.type || node.agentName === delegation.role)
       );
       if (candidates.length === 0) continue;
       candidates.sort((a, b) => Math.abs((a.firstMs || 0) - delegation.ts) - Math.abs((b.firstMs || 0) - delegation.ts));
