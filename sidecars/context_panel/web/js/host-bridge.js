@@ -138,7 +138,14 @@
     if (sidecarApi && typeof sidecarApi.fetch === 'function') {
       const res = await sidecarApi.fetch(url, opts);
       if (res && typeof res.json === 'function') {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          let detail = '';
+          try {
+            const payload = await res.json();
+            detail = payload?.error || payload?.message || '';
+          } catch { /* ignore */ }
+          throw new Error(detail || `HTTP ${res.status}`);
+        }
         return res.json();
       }
       return res;
@@ -148,7 +155,14 @@
       headers['Content-Type'] = 'application/json';
     }
     const res = await window.fetch(url, Object.assign({}, opts, { headers }));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const payload = await res.json();
+        detail = payload?.error || payload?.message || '';
+      } catch { /* ignore */ }
+      throw new Error(detail || `HTTP ${res.status}`);
+    }
     return res.json();
   }
 

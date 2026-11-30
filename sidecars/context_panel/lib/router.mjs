@@ -7,6 +7,7 @@ import { FleetStore } from './fleet.mjs';
 import { loadPrefs, savePrefs } from './prefs.mjs';
 import { ProjectionStore } from './projection.mjs';
 import { SessionDetailStore } from './session-detail.mjs';
+import { createUpdater } from './updater.mjs';
 
 const MIME_BY_EXT = {
   '.html': 'text/html; charset=utf-8',
@@ -60,11 +61,12 @@ function normalizeQuery(raw) {
   return out;
 }
 
-export function createRouter({ version = '0.1.5' } = {}) {
+export function createRouter({ version = '0.1.6', pluginRoot } = {}) {
   const projectionStore = new ProjectionStore();
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);
   const htmlTemplateCache = new Map();
+  const updater = createUpdater({ currentVersion: version, pluginRoot });
 
   function renderHtml(viewMode) {
     let template = htmlTemplateCache.get(viewMode);
@@ -394,6 +396,47 @@ export function createRouter({ version = '0.1.5' } = {}) {
     return { status: 200, body: saved };
   }
 
+  function handleUpdateStatus() {
+    return { status: 200, body: updater.getStatus() };
+  }
+
+  async function handleUpdateCheck(payload) {
+    const force = payload?.force === true || payload?.force === 1 || payload?.force === '1';
+    try {
+      const info = await updater.checkForUpdate({ force });
+      return { status: 200, body: info };
+    } catch (error) {
+      return {
+        status: 200,
+        body: {
+          ...updater.getStatus(),
+          status: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        },
+      };
+    }
+  }
+
+  async function handleUpdateApply() {
+    try {
+      const result = await updater.applyUpdate();
+      return { status: 200, body: result };
+    } catch (error) {
+      return {
+        status: 400,
+        body: { ok: false, error: error instanceof Error ? error.message : String(error) },
+      };
+    }
+  }
+
+  function scheduleAutoUpdateCheck(delayMs = 6000) {
+    if (loadPrefs().autoCheckUpdates === false) return;
+    const timer = setTimeout(() => {
+      void updater.checkForUpdate({ force: false }).catch(() => {});
+    }, Math.max(0, Number(delayMs) || 0));
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
   return {
     renderHtml,
     serveStaticAsset,
@@ -405,6 +448,10 @@ export function createRouter({ version = '0.1.5' } = {}) {
     handleAttachment,
     handleGetPrefs,
     handleSavePrefs,
+    handleUpdateStatus,
+    handleUpdateCheck,
+    handleUpdateApply,
+    scheduleAutoUpdateCheck,
   };
 }
 
@@ -514,6 +561,41 @@ export async function startStandaloneServer(router, { port = 17846, host = '127.
         }
         const out = router.handleSavePrefs(body);
         res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(out.body));
+        return;
+      }
+
+      if (pathname === '/api/update/status' && req.method === 'GET') {
+        const out = router.handleUpdateStatus();
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(out.body));
+        return;
+      }
+
+      if ((pathname === '/api/update/check' || pathname === '/api/update/apply') && req.method === 'POST') {
+        const chunks = [];
+        let total = 0;
+        for await (const chunk of req) {
+          total += chunk.length;
+          if (total > 64 * 1024) {
+            res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ error: 'Payload too large' }));
+            return;
+          }
+          chunks.push(chunk);
+        }
+        let body = {};
+        if (chunks.length) {
+          try {
+            body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+          } catch {
+            body = {};
+          }
+        }
+        const out = pathname === '/api/update/check'
+          ? await router.handleUpdateCheck(body)
+          : await router.handleUpdateApply();
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         res.end(JSON.stringify(out.body));
         return;
       }

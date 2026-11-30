@@ -100,6 +100,14 @@ cp -R agy-context ~/.gemini/config/plugins/agy-context
    - 左侧边栏 **Plugins → Context Insights**：全宽洞察页（跨会话汇总）
    - 右侧面板 **`+` → Context**：当前会话仪表板
 
+### 自动更新
+
+Antigravity 不会自动更新第三方插件。agy-context **0.1.6+** 在插件内部检查 GitHub Releases：
+
+- 打开 **偏好设置 → 版本与更新**，可手动检查或开启「自动检查 GitHub Releases 新版本」（启动后检查，6 小时节流）。
+- 更新包必须是 Release 中的 `agy-context-<version>.zip`，并提供 `SHA256SUMS.txt`；校验通过后替换已安装插件，失败会保留旧版本备份。
+- 更新完成需重载插件或重启 Antigravity 生效。GitHub 不可达时可在同卡片填写更新代理。
+
 ## 使用
 
 - **看当前会话花了多少上下文**：打开右侧 `Context 面板`。`Token 统计` 是计费口径，`当前上下文` 是官方快照口径（有效窗口 vs 原生窗口）。
@@ -110,6 +118,10 @@ cp -R agy-context ~/.gemini/config/plugins/agy-context
 - 面板右上角：刷新、`EN / 中文` 切换、偏好设置（范围、趋势粒度与模式、浏览器基线、编队标签显隐）。
 
 ## 更新日志
+
+### v0.1.6
+- **新增「版本与更新」**：偏好设置顶部显示已安装版本、上次检查时间与最新版本状态，支持手动检查 GitHub Releases、自动检查开关和可选更新代理。
+- **内置自更新器**：在已安装插件目录内直接下载 Release zip，校验 `SHA256SUMS.txt` 后替换文件；更新完成提示重载插件或重启 Antigravity。Antigravity 本身不会自动更新第三方插件，需由插件自行完成。
 
 ### v0.1.5
 - **新增配额续航与 AI 积分条**：洞察页顶部支持 `最紧 / 5h / 7d` 视角与 `剩余 / 已用` 双向瞬切，对接 `GetUserStatus` 展示账号方案与 AI 积分余额（可选本地每月账单日推算续期倒计时），并基于 45 分钟滚动斜率估算各池燃烧速率（`%/h`）与预计耗尽时间。

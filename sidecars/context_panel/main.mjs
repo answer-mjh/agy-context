@@ -40,7 +40,7 @@ function readPluginVersion() {
       // ignore
     }
   }
-  return '0.1.5';
+  return '0.1.6';
 }
 
 function parseCliArgs(argv) {
@@ -108,6 +108,9 @@ async function startSidecarMode(router) {
   app.api('/api/step', async (data) => jsonResp(await router.handleStep(data)), 'GET');
   app.api('/api/prefs', async () => jsonResp(router.handleGetPrefs()), 'GET');
   app.api('/api/prefs', async (data) => jsonResp(router.handleSavePrefs(data)), 'POST');
+  app.api('/api/update/status', async () => jsonResp(router.handleUpdateStatus()), 'GET');
+  app.api('/api/update/check', async (data) => jsonResp(await router.handleUpdateCheck(data)), 'POST');
+  app.api('/api/update/apply', async () => jsonResp(await router.handleUpdateApply()), 'POST');
   app.api('/api/attachment', async (data) => {
     const out = router.handleAttachment(data);
     return new Response(out.body, {
@@ -127,6 +130,7 @@ async function startSidecarMode(router) {
   process.once('SIGINT', () => { void shutdown(); });
   process.once('SIGTERM', () => { void shutdown(); });
 
+  router.scheduleAutoUpdateCheck();
   await app.run();
 }
 

@@ -20,6 +20,13 @@
       billingDay: 0,
     },
     settingsOpen: false,
+    update: {
+      info: null,
+      checking: false,
+      applying: false,
+      error: '',
+      notice: '',
+    },
     // Insights state
     insightsData: null,
     insightsFilters: {
@@ -96,6 +103,9 @@
   let stepLoadToken = 0;
   let contextRenderToken = 0;
   let contextRafId = 0;
+  let manualRefreshing = false;
+  let manualRefreshDone = false;
+  let refreshDoneTimer = null;
 
   function qs(obj) {
     const p = new URLSearchParams();
@@ -144,7 +154,7 @@
         }
       </div>
       <div class="topbar-right">
-        <button class="btn btn-sm" id="btn-refresh">${escHtml(t('refresh'))}</button>
+        <button class="btn btn-sm ${manualRefreshDone ? 'is-refreshed' : ''}" id="btn-refresh" ${manualRefreshing ? 'disabled' : ''}>${renderRefreshButtonContent()}</button>
         <button class="btn btn-sm" id="btn-lang">${escHtml(t('langToggle'))}</button>
         <button class="btn btn-sm" id="btn-settings">${escHtml(t('settings'))}</button>
       </div>
@@ -204,7 +214,7 @@
     }
 
     const refBtn = topbar.querySelector('#btn-refresh');
-    if (refBtn) refBtn.addEventListener('click', () => loadActivePage(true));
+    if (refBtn) refBtn.addEventListener('click', () => { void handleManualRefresh(); });
 
     const langBtn = topbar.querySelector('#btn-lang');
     if (langBtn) {
@@ -216,10 +226,58 @@
 
     const setBtn = topbar.querySelector('#btn-settings');
     if (setBtn) {
-      setBtn.addEventListener('click', () => {
-        appState.settingsOpen = true;
-        renderSettings();
-      });
+      setBtn.addEventListener('click', () => openSettingsDrawer());
+    }
+  }
+
+  function renderRefreshButtonContent() {
+    const { t, escHtml } = AGY.i18n;
+    if (manualRefreshing) {
+      return `<span class="refresh-icon is-spinning">↻</span>${escHtml(t('refreshing'))}`;
+    }
+    if (manualRefreshDone) {
+      return `<span>✓</span>${escHtml(t('refreshed'))}`;
+    }
+    return `<span class="refresh-icon">↻</span>${escHtml(t('refresh'))}`;
+  }
+
+  function updateRefreshButtonUi() {
+    const btn = document.getElementById('btn-refresh');
+    if (!btn) return;
+    btn.disabled = manualRefreshing;
+    btn.classList.toggle('is-refreshed', manualRefreshDone && !manualRefreshing);
+    btn.innerHTML = renderRefreshButtonContent();
+  }
+
+  async function handleManualRefresh() {
+    if (manualRefreshing) return;
+    clearTimeout(refreshDoneTimer);
+    manualRefreshing = true;
+    manualRefreshDone = false;
+    updateRefreshButtonUi();
+    appState.stepItemCache.clear();
+    try {
+      await loadActivePage(true);
+      manualRefreshDone = true;
+    } catch {
+      manualRefreshDone = false;
+    } finally {
+      manualRefreshing = false;
+      updateRefreshButtonUi();
+      if (manualRefreshDone) {
+        refreshDoneTimer = setTimeout(() => {
+          manualRefreshDone = false;
+          updateRefreshButtonUi();
+        }, 1200);
+      }
+    }
+  }
+
+  function openSettingsDrawer() {
+    appState.settingsOpen = true;
+    renderSettings();
+    if (!appState.update.info && !appState.update.checking) {
+      void loadUpdateStatus({ autoCheck: false });
     }
   }
 
@@ -227,12 +285,121 @@
     const el = document.getElementById('settings-drawer');
     if (!el) return;
     AGY.views.settings.render(el, appState.prefs, appState.settingsOpen, {
+      update: appState.update,
       onClose: () => {
         appState.settingsOpen = false;
         renderSettings();
       },
       onSavePref: (patch) => savePrefPatch(patch),
+      onCheckUpdate: () => checkForUpdates(true),
+      onApplyUpdate: () => applyUpdate(),
+      onToggleAutoCheck: (enabled) => savePrefPatch({ autoCheckUpdates: enabled === true }),
+      onSaveProxy: (value) => savePrefPatch({ updateProxy: String(value || '') }),
     });
+  }
+
+  function insightsCallbacks() {
+    return {
+      update: appState.update,
+      onCheckUpdate: () => checkForUpdates(true),
+      onApplyUpdate: () => applyUpdate(),
+      onRangeChange: (nextRange) => {
+        appState.insightsFilters.range = nextRange;
+        appState.insightsFilters.day = '';
+        if (nextRange !== 'weekly_quota') {
+          appState.insightsFilters.quotaPool = 'all';
+        }
+        savePrefPatch({ insightsRange: nextRange });
+        loadInsights();
+      },
+      onFilterChange: (patch) => {
+        Object.assign(appState.insightsFilters, patch);
+        loadInsights();
+      },
+      onLocalFilterChange: (patch) => {
+        Object.assign(appState.insightsFilters, patch);
+        renderMain();
+      },
+      onQuotaPrefChange: (patch) => {
+        Object.assign(appState.insightsFilters, patch);
+        savePrefPatch(patch);
+      },
+      onOpenSettings: () => openSettingsDrawer(),
+      onOpenSession: (convId) => {
+        openContextFor(convId);
+      },
+    };
+  }
+
+  function refreshUpdateSurfaces() {
+    if (appState.settingsOpen) renderSettings();
+    if (appState.page === 'insights' && !isAuxPane) {
+      const pane = document.getElementById('pane-insights');
+      if (pane) AGY.views.insights.refreshUpdateCard(pane, appState.update, insightsCallbacks());
+    }
+  }
+
+  async function loadUpdateStatus({ autoCheck = false } = {}) {
+    try {
+      const info = await AGY.bridge.apiFetch('/api/update/status');
+      appState.update.info = Object.assign({}, appState.update.info, info);
+      appState.update.error = '';
+      refreshUpdateSurfaces();
+      if (autoCheck && info.autoCheckUpdates !== false && info.stale && !appState.update.checking) {
+        void checkForUpdates(false);
+      }
+    } catch (err) {
+      appState.update.error = err instanceof Error ? err.message : String(err);
+      refreshUpdateSurfaces();
+    }
+  }
+
+  async function checkForUpdates(force = true) {
+    if (appState.update.checking || appState.update.applying) return;
+    appState.update.checking = true;
+    appState.update.error = '';
+    appState.update.notice = '';
+    refreshUpdateSurfaces();
+    try {
+      const info = await AGY.bridge.apiFetch('/api/update/check', {
+        method: 'POST',
+        body: JSON.stringify({ force: force === true }),
+      });
+      appState.update.info = Object.assign({}, appState.update.info, info);
+      if (info?.status === 'error' && info.error) appState.update.error = info.error;
+    } catch (err) {
+      appState.update.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      appState.update.checking = false;
+      refreshUpdateSurfaces();
+    }
+  }
+
+  async function applyUpdate() {
+    if (appState.update.checking || appState.update.applying) return;
+    appState.update.applying = true;
+    appState.update.error = '';
+    appState.update.notice = '';
+    refreshUpdateSurfaces();
+    try {
+      const result = await AGY.bridge.apiFetch('/api/update/apply', {
+        method: 'POST',
+        body: '{}',
+      });
+      appState.update.notice = AGY.i18n.t('updateApplied');
+      appState.update.info = Object.assign({}, appState.update.info, {
+        status: 'up_to_date',
+        updateAvailable: false,
+        currentVersion: result?.installedVersion || appState.update.info?.currentVersion || '',
+        latestVersion: result?.installedVersion || appState.update.info?.latestVersion || '',
+        checkedAt: Date.now(),
+      });
+    } catch (err) {
+      appState.update.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      appState.update.applying = false;
+      refreshUpdateSurfaces();
+    }
   }
 
   async function savePrefPatch(patch) {
@@ -244,6 +411,12 @@
       appState.prefs = saved;
     } catch {
       appState.prefs = Object.assign({}, appState.prefs, patch);
+    }
+    if (patch && (Object.prototype.hasOwnProperty.call(patch, 'autoCheckUpdates') || Object.prototype.hasOwnProperty.call(patch, 'updateProxy'))) {
+      appState.update.info = Object.assign({}, appState.update.info, {
+        autoCheckUpdates: appState.prefs.autoCheckUpdates !== false,
+        updateProxy: appState.prefs.updateProxy || '',
+      });
     }
     applyPrefsToState(patch);
     paneDirty.insights = true;
@@ -698,36 +871,7 @@
 
     if (appState.page === 'insights' && !isAuxPane) {
       paneDirty.insights = false;
-      AGY.views.insights.render(pane, appState.insightsData, appState.insightsFilters, {
-        onRangeChange: (nextRange) => {
-          appState.insightsFilters.range = nextRange;
-          appState.insightsFilters.day = '';
-          if (nextRange !== 'weekly_quota') {
-            appState.insightsFilters.quotaPool = 'all';
-          }
-          savePrefPatch({ insightsRange: nextRange });
-          loadInsights();
-        },
-        onFilterChange: (patch) => {
-          Object.assign(appState.insightsFilters, patch);
-          loadInsights();
-        },
-        onLocalFilterChange: (patch) => {
-          Object.assign(appState.insightsFilters, patch);
-          renderMain();
-        },
-        onQuotaPrefChange: (patch) => {
-          Object.assign(appState.insightsFilters, patch);
-          savePrefPatch(patch);
-        },
-        onOpenSettings: () => {
-          appState.settingsOpen = true;
-          renderSettings();
-        },
-        onOpenSession: (convId) => {
-          openContextFor(convId);
-        },
-      });
+      AGY.views.insights.render(pane, appState.insightsData, appState.insightsFilters, insightsCallbacks());
       return;
     }
 
@@ -1199,7 +1343,10 @@
   }
 
   function loadActivePage(force = false) {
-    if (appState.page === 'insights') return loadInsights(force);
+    if (appState.page === 'insights') {
+      void loadUpdateStatus({ autoCheck: true });
+      return loadInsights(force);
+    }
     if (appState.page === 'fleet') return loadFleet(force);
     return loadContextSession(force);
   }

@@ -15,6 +15,9 @@ export const DEFAULT_PREFS = Object.freeze({
   quotaWindow: 'tightest',
   quotaDirection: 'remaining',
   billingDay: 0,
+  autoCheckUpdates: true,
+  updateProxy: '',
+  lastUpdateCheck: null,
 });
 
 const ALLOWED_ENUMS = {
@@ -35,6 +38,41 @@ function getPrefsPath() {
   return join(resolveDataDir(), 'prefs.json');
 }
 
+function sanitizeLastUpdateCheck(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const pickString = (value, max = 500) =>
+    typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : '';
+  const checkedAt = Number(raw.checkedAt);
+  return {
+    checkedAt: Number.isFinite(checkedAt) && checkedAt > 0 ? Math.floor(checkedAt) : 0,
+    status: pickString(raw.status, 40),
+    currentVersion: pickString(raw.currentVersion, 40),
+    latestVersion: pickString(raw.latestVersion, 40),
+    tagName: pickString(raw.tagName, 40),
+    updateAvailable: raw.updateAvailable === true,
+    installable: raw.installable === true,
+    releaseUrl: pickString(raw.releaseUrl, 500),
+    assetName: pickString(raw.assetName, 200),
+    assetUrl: pickString(raw.assetUrl, 1000),
+    checksumsUrl: pickString(raw.checksumsUrl, 1000),
+    etag: pickString(raw.etag, 200),
+    error: pickString(raw.error, 500),
+  };
+}
+
+function sanitizeProxy(raw) {
+  if (typeof raw !== 'string') return '';
+  const value = raw.trim().slice(0, 300);
+  if (!value) return '';
+  try {
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.toString().replace(/\/$/, '');
+  } catch {
+    return '';
+  }
+}
+
 export function sanitizePrefs(raw) {
   const next = { ...DEFAULT_PREFS };
   if (!raw || typeof raw !== 'object') return next;
@@ -50,6 +88,9 @@ export function sanitizePrefs(raw) {
       next.billingDay = parsedDay;
     }
   }
+  if (raw.autoCheckUpdates === false) next.autoCheckUpdates = false;
+  next.updateProxy = sanitizeProxy(raw.updateProxy);
+  next.lastUpdateCheck = sanitizeLastUpdateCheck(raw.lastUpdateCheck);
   return next;
 }
 

@@ -72,6 +72,14 @@ cp -R agy-context ~/.gemini/config/plugins/agy-context
 
 Then open **Customizations → agy-context**, enable the plugin and the **Antigravity Context** sidecar, and open the panel from **Plugins → Context Insights** (sidebar) or **`+` → Context** (aux pane).
 
+### Auto-update
+
+Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** checks GitHub Releases from inside the plugin:
+
+- Open **Preferences → Version & Updates** to check manually or enable automatic checks (checked at startup, throttled to 6 hours).
+- A release must contain `agy-context-<version>.zip` plus `SHA256SUMS.txt`; after checksum verification the installed plugin is replaced and the previous version is kept as a backup.
+- Reload the plugin or restart Antigravity after updating. An optional update proxy can be set in the same card when GitHub is unreachable.
+
 ## Usage
 
 - `Context panel` → how much context the current conversation uses; `Token stats` is the billing view, `Current context` is the official snapshot view
@@ -81,6 +89,10 @@ Then open **Customizations → agy-context**, enable the plugin and the **Antigr
 - `Fleet` → parent/child agents, collaboration swimlanes, delegation reports
 
 ## Changelog
+
+### v0.1.6
+- **Version & Updates card**: the Preferences drawer now shows the installed version, last check time and latest release status, with manual checks, an auto-check toggle and an optional update proxy.
+- **Built-in self-updater**: downloads the GitHub Release zip into the installed plugin directory, verifies `SHA256SUMS.txt`, swaps files and asks for a plugin reload or Antigravity restart. Antigravity does not auto-update third-party plugins by itself.
 
 ### v0.1.5
 - **Dual-window Quota Runway & AI Credits**: added an Insights top strip with instant `Tightest / 5h / 7d` and `Left / Used` toggles, `GetUserStatus` plan & AI credits balance (with optional local billing-day renewal countdown), and 45-minute rolling burn-rate (`%/h`) & exhaustion runway forecasting.

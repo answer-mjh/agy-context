@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 import { clearLsCache, getGeneratorMetadata, getUserQuotaSummary, getUserStatus } from '../sidecars/context_panel/lib/ls-rpc.mjs';
 import { ProjectionStore } from '../sidecars/context_panel/lib/projection.mjs';
 import { createRouter, startStandaloneServer } from '../sidecars/context_panel/lib/router.mjs';
@@ -28,8 +29,157 @@ import {
 } from '../sidecars/context_panel/lib/quota-runway.mjs';
 import { estimateStepCost, resolveModelMeta } from '../sidecars/context_panel/lib/pricing.mjs';
 import { annotateCacheDiagnostics, buildContextObservation, resolveStepBilling } from '../sidecars/context_panel/lib/observation.mjs';
+import {
+  compareSemver,
+  createUpdater,
+  extractZip,
+  installBundle,
+  normalizeRelease,
+  parseChecksums,
+  parseSemver,
+} from '../sidecars/context_panel/lib/updater.mjs';
+import { DEFAULT_PREFS, sanitizePrefs, savePrefs } from '../sidecars/context_panel/lib/prefs.mjs';
+
+const TEST_CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let value = i;
+    for (let bit = 0; bit < 8; bit++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    table[i] = value >>> 0;
+  }
+  return table;
+})();
+
+function testCrc32(buffer) {
+  let value = 0xffffffff;
+  for (let i = 0; i < buffer.length; i++) value = TEST_CRC_TABLE[(value ^ buffer[i]) & 0xff] ^ (value >>> 8);
+  return (value ^ 0xffffffff) >>> 0;
+}
+
+function makeTestZip(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const [name, text] of entries) {
+    const nameBuffer = Buffer.from(name, 'utf8');
+    const content = Buffer.from(text, 'utf8');
+    const compressed = deflateRawSync(content);
+    const checksum = testCrc32(content);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0, 6);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(compressed.length, 18);
+    local.writeUInt32LE(content.length, 22);
+    local.writeUInt16LE(nameBuffer.length, 26);
+    local.writeUInt16LE(0, 28);
+    localParts.push(local, nameBuffer, compressed);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0, 8);
+    central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(checksum, 16);
+    central.writeUInt32LE(compressed.length, 20);
+    central.writeUInt32LE(content.length, 24);
+    central.writeUInt16LE(nameBuffer.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBuffer);
+    offset += local.length + nameBuffer.length + compressed.length;
+  }
+  const centralDirectory = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDirectory.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, centralDirectory, eocd]);
+}
 
 async function run() {
+  // 0a. Updater primitives: semver, checksums, prefs, safe ZIP extraction
+  assert.equal(parseSemver('v0.1.6').normalized, '0.1.6');
+  assert.ok(compareSemver('0.1.6', '0.1.5') > 0);
+  assert.equal(compareSemver('0.1.6', '0.1.6'), 0);
+  assert.ok(compareSemver('0.1.6', '0.1.7') < 0);
+  assert.ok(compareSemver('1.0.0-beta.2', '1.0.0-beta.1') > 0);
+  assert.ok(compareSemver('1.0.0', '1.0.0-beta.9') > 0);
+  assert.equal(parseChecksums(`${'a'.repeat(64)}  agy-context-0.1.6.zip\n`).get('agy-context-0.1.6.zip'), 'a'.repeat(64));
+  assert.equal(DEFAULT_PREFS.autoCheckUpdates, true);
+  assert.equal(sanitizePrefs({ autoCheckUpdates: false }).autoCheckUpdates, false);
+  assert.equal(sanitizePrefs({ updateProxy: '127.0.0.1:7890' }).updateProxy, 'http://127.0.0.1:7890');
+  assert.equal(sanitizePrefs({ updateProxy: 'file:///tmp/proxy' }).updateProxy, '');
+  const fallbackRel = normalizeRelease({ tag_name: 'v0.1.7' }, '0.1.6');
+  assert.equal(fallbackRel.assetUrl, 'https://github.com/answer-mjh/agy-context/releases/download/v0.1.7/agy-context-0.1.7.zip');
+  assert.equal(fallbackRel.checksumsUrl, 'https://github.com/answer-mjh/agy-context/releases/download/v0.1.7/SHA256SUMS.txt');
+  assert.equal(fallbackRel.updateAvailable, true);
+
+  const zipRoot = mkdtempSync(join(tmpdir(), 'agy-context-zip-'));
+  try {
+    const zip = makeTestZip([
+      ['agy-context-0.1.6/plugin.json', '{"name":"agy-context","version":"0.1.6"}'],
+      ['agy-context-0.1.6/sidecars/context_panel/main.mjs', 'console.log("update")'],
+    ]);
+    const extracted = extractZip(zip, join(zipRoot, 'ok'));
+    assert.equal(extracted.entries.length, 2);
+    assert.ok(existsSync(join(zipRoot, 'ok', 'agy-context-0.1.6', 'plugin.json')));
+    const traversal = makeTestZip([['../escape.txt', 'nope']]);
+    assert.throws(() => extractZip(traversal, join(zipRoot, 'bad')), /Unsafe ZIP entry/);
+    console.log('[verify] Updater semver/checksum/ZIP safety OK');
+  } finally {
+    rmSync(zipRoot, { recursive: true, force: true });
+  }
+
+  const installRoot = mkdtempSync(join(tmpdir(), 'agy-context-install-'));
+  const prevAllowUpdate = process.env.AGY_CONTEXT_ALLOW_SELF_UPDATE;
+  const prevDataDir = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+  try {
+    const target = join(installRoot, 'agy-context');
+    const stage = join(installRoot, 'stage');
+    mkdirSync(join(target, 'sidecars', 'context_panel'), { recursive: true });
+    mkdirSync(join(stage, 'sidecars', 'context_panel'), { recursive: true });
+    writeFileSync(join(target, 'plugin.json'), JSON.stringify({ name: 'agy-context', version: '0.1.5' }));
+    writeFileSync(join(target, 'sidecars', 'context_panel', 'main.mjs'), 'old');
+    writeFileSync(join(target, 'sidecars', 'context_panel', 'sidecar.json'), '{}');
+    writeFileSync(join(stage, 'plugin.json'), JSON.stringify({ name: 'agy-context', version: '0.1.6' }));
+    writeFileSync(join(stage, 'sidecars', 'context_panel', 'main.mjs'), 'new');
+    writeFileSync(join(stage, 'sidecars', 'context_panel', 'sidecar.json'), '{}');
+    process.env.AGY_CONTEXT_ALLOW_SELF_UPDATE = '1';
+    process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = join(installRoot, 'data');
+    const installed = installBundle(stage, target);
+    const manifest = JSON.parse(readFileSync(join(target, 'plugin.json'), 'utf8'));
+    assert.equal(manifest.version, '0.1.6');
+    assert.equal(readFileSync(join(target, 'sidecars', 'context_panel', 'main.mjs'), 'utf8'), 'new');
+    assert.ok(existsSync(installed.backupDir), 'update backup should be preserved');
+    // Cached update status must reconcile against currentVersion after upgrade
+    savePrefs({
+      lastUpdateCheck: {
+        checkedAt: Date.now(),
+        status: 'update_available',
+        currentVersion: '0.1.5',
+        latestVersion: '0.1.6',
+        tagName: 'v0.1.6',
+        updateAvailable: true,
+        installable: true,
+      },
+    });
+    const reconciledStatus = createUpdater({ currentVersion: '0.1.6', pluginRoot: target }).getStatus();
+    assert.equal(reconciledStatus.status, 'up_to_date');
+    assert.equal(reconciledStatus.updateAvailable, false);
+    console.log('[verify] Updater install/swap/backup & 304 reconciliation OK');
+  } finally {
+    if (prevAllowUpdate === undefined) delete process.env.AGY_CONTEXT_ALLOW_SELF_UPDATE;
+    else process.env.AGY_CONTEXT_ALLOW_SELF_UPDATE = prevAllowUpdate;
+    if (prevDataDir === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+    else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevDataDir;
+    rmSync(installRoot, { recursive: true, force: true });
+  }
+
   // 0. Unit checks for official streamingDuration & TTFT parsing
   assert.ok(Math.abs(parseDurationMs('7.574362700s') - 7574.3627) < 0.01);
   assert.equal(parseDurationMs({ seconds: 2, nanos: 500_000_000 }), 2500);
@@ -696,6 +846,14 @@ async function run() {
     const health = await healthRes.json();
     assert.equal(health.ok, true);
     console.log(`[verify] Health OK: ${health.sessionsCount} sessions discovered, latest=${health.latestSessionId}`);
+
+    // 1b. Update status endpoint (no network request)
+    const updateStatusRes = await fetch(`${server.url}/api/update/status`);
+    assert.equal(updateStatusRes.status, 200);
+    const updateStatus = await updateStatusRes.json();
+    assert.equal(updateStatus.currentVersion, '0.1.0-test');
+    assert.equal(typeof updateStatus.autoCheckUpdates, 'boolean');
+    console.log(`[verify] Update status OK: current=${updateStatus.currentVersion}, autoCheck=${updateStatus.autoCheckUpdates}`);
 
     // 2. Insights endpoint
     const t0 = Date.now();

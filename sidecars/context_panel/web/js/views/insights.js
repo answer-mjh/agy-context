@@ -307,6 +307,176 @@
     `;
   }
 
+  function fmtUpdateCheckedAt(ms) {
+    const checkedAt = Number(ms) || 0;
+    if (!checkedAt) return '';
+    return new Date(checkedAt).toLocaleString([], {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }
+
+  function buildUpdateSummary(update) {
+    const { t } = AGY.i18n;
+    const state = update || {};
+    const info = state.info || {};
+    const currentVersion = info.currentVersion || document.body.getAttribute('data-version') || '';
+    const latestVersion = info.latestVersion || '';
+    const checking = state.checking === true;
+    const applying = state.applying === true;
+    const hasUpdate = info.updateAvailable === true;
+    const installable = info.installable !== false;
+    const checkedText = fmtUpdateCheckedAt(info.checkedAt);
+    const notice = state.notice || '';
+    const errorText = state.error || info.error || '';
+
+    let badgeClass = 'is-idle';
+    let badgeText = t('updateUnknown');
+    let chipLabel = '';
+
+    if (checking) {
+      badgeClass = 'is-busy';
+      badgeText = t('updateChecking');
+      chipLabel = t('updateChecking');
+    } else if (applying) {
+      badgeClass = 'is-busy';
+      badgeText = t('updateApplying');
+      chipLabel = t('updateApplying');
+    } else if (errorText || info.status === 'error') {
+      badgeClass = 'is-error';
+      badgeText = t('updateError');
+      chipLabel = t('updateError');
+    } else if (hasUpdate) {
+      badgeClass = installable ? 'is-update' : 'is-warn';
+      badgeText = `${t('updateAvailable')} v${latestVersion}`;
+      chipLabel = `${t('updateAvailable')} v${latestVersion}`;
+    } else if (info.status === 'ahead') {
+      badgeClass = 'is-latest';
+      badgeText = t('updateAhead');
+      chipLabel = t('updateAhead');
+    } else if (info.status === 'up_to_date' || info.status === 'not_modified') {
+      badgeClass = 'is-latest';
+      badgeText = t('updateLatest');
+      chipLabel = t('updateLatest');
+    } else if (info.status === 'throttled') {
+      badgeClass = 'is-idle';
+      badgeText = t('updateThrottled');
+    }
+
+    const canApply = hasUpdate && installable && !checking && !applying;
+    const actionable = hasUpdate || applying || Boolean(notice) || Boolean(errorText);
+
+    return {
+      currentVersion,
+      latestVersion,
+      checking,
+      applying,
+      hasUpdate,
+      installable,
+      checkedText,
+      notice,
+      errorText,
+      badgeClass,
+      badgeText,
+      chipLabel,
+      canApply,
+      actionable,
+      releaseUrl: info.releaseUrl || '',
+    };
+  }
+
+  function renderVersionChip(update) {
+    const { t, escHtml } = AGY.i18n;
+    const s = buildUpdateSummary(update);
+    const verText = s.currentVersion ? `v${s.currentVersion}` : '';
+    if (!verText && !s.chipLabel) return '';
+    const tipParts = [
+      verText ? `${t('updateInstalled')} ${verText}` : '',
+      s.checkedText ? `${t('updateLastCheck')} ${s.checkedText}` : t('updateNeverChecked'),
+    ].filter(Boolean);
+    return `
+      <button class="dsh-chip dsh-chip-btn dsh-ver-chip ${s.badgeClass}" id="ins-update-chip" title="${escHtml(tipParts.join(' · '))}">
+        <span class="dsh-ver-dot ${s.badgeClass}"></span>
+        ${verText ? `<span class="mono">${escHtml(verText)}</span>` : ''}
+        ${s.chipLabel ? `<span class="dsh-ver-state">${escHtml(s.chipLabel)}</span>` : ''}
+      </button>
+    `;
+  }
+
+  function renderUpdateBanner(update) {
+    const { t, escHtml } = AGY.i18n;
+    const s = buildUpdateSummary(update);
+    if (!s.actionable) return '';
+
+    let toneClass = '';
+    let detailText = '';
+    if (s.applying) {
+      toneClass = 'is-busy';
+      detailText = t('updateApplyingHint');
+    } else if (s.notice) {
+      toneClass = 'is-ok';
+      detailText = s.notice;
+    } else if (s.errorText) {
+      toneClass = 'is-error';
+      detailText = s.errorText;
+    } else if (s.hasUpdate && !s.installable) {
+      toneClass = 'is-warn';
+      detailText = t('updateNoAsset');
+    } else if (s.hasUpdate) {
+      toneClass = 'is-update';
+      detailText = `v${s.currentVersion} → v${s.latestVersion}`;
+    }
+
+    return `
+      <div class="ins-update-banner ${toneClass}" id="ins-update-banner">
+        <div class="ins-update-banner-left">
+          <span class="update-badge ${s.badgeClass}">${escHtml(s.badgeText)}</span>
+          ${detailText ? `<span class="ins-update-banner-msg">${escHtml(detailText)}</span>` : ''}
+        </div>
+        <div class="ins-update-banner-actions">
+          ${s.canApply ? `<button class="btn btn-sm btn-primary" id="ins-btn-apply-update">${escHtml(t('updateApply'))}</button>` : ''}
+          ${s.errorText ? `<button class="btn btn-sm" id="ins-btn-retry-update" ${s.checking ? 'disabled' : ''}>${escHtml(s.checking ? t('updateChecking') : t('updateCheck'))}</button>` : ''}
+          ${s.releaseUrl ? `<a class="update-link" href="${escHtml(s.releaseUrl)}" target="_blank" rel="noreferrer">${escHtml(t('updateReleaseNotes'))}</a>` : ''}
+          <button class="btn btn-sm" id="ins-btn-update-settings">${escHtml(t('updateManage'))}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindUpdateCard(container, callbacks) {
+    container.querySelector('#ins-update-chip')?.addEventListener('click', () => {
+      callbacks?.onOpenSettings?.();
+    });
+    container.querySelector('#ins-btn-apply-update')?.addEventListener('click', () => {
+      callbacks?.onApplyUpdate?.();
+    });
+    container.querySelector('#ins-btn-retry-update')?.addEventListener('click', () => {
+      callbacks?.onCheckUpdate?.();
+    });
+    container.querySelector('#ins-btn-update-settings')?.addEventListener('click', () => {
+      callbacks?.onOpenSettings?.();
+    });
+  }
+
+  function refreshUpdateCard(container, update, callbacks) {
+    const chip = container.querySelector('#ins-update-chip');
+    const nextChipHtml = renderVersionChip(update);
+    if (chip && nextChipHtml) {
+      const tmpChip = document.createElement('div');
+      tmpChip.innerHTML = nextChipHtml;
+      if (tmpChip.firstElementChild) chip.replaceWith(tmpChip.firstElementChild);
+    }
+    const slot = container.querySelector('#ins-update-banner-slot');
+    if (slot) {
+      slot.innerHTML = renderUpdateBanner(update);
+    }
+    bindUpdateCard(container, callbacks);
+  }
+
   function renderInsights(container, data, filters, callbacks) {
     const { t, fmtTokens, fmtCompactCount, fmtCost, fmtPct, fmtDuration, fmtRelativeTime, escHtml, getLang } = AGY.i18n;
     if (!data) {
@@ -354,6 +524,7 @@
         <div class="dsh-ins-title-group">
           <span class="dsh-page-title">${escHtml(t('navInsights'))}</span>
           <button class="dsh-chip dsh-chip-btn" id="ins-open-settings">⚙ ${escHtml(t('pluginSettings'))}</button>
+          ${renderVersionChip(callbacks?.update || {})}
           <span class="dsh-chip mono"${dateSpanTitle}>${escHtml(dateSpanLabel)}</span>
           ${filters.day ? `<button class="dsh-chip dsh-chip-btn" id="ins-clear-day" style="color:var(--accent)">✕ ${escHtml(filters.day)}</button>` : ''}
         </div>
@@ -367,6 +538,7 @@
           ].map(r => `<button class="nav-tab ${range === r.key ? 'active' : ''}" data-irange="${r.key}">${escHtml(r.label)}</button>`).join('')}
         </div>
       </div>
+      <div id="ins-update-banner-slot">${renderUpdateBanner(callbacks?.update || {})}</div>
       ${!filters.day ? renderQuotaOverviewStrip(data.quotaOverview || null, weeklyQuota, filters, range === 'weekly_quota', isZh) : ''}
 
       <!-- Row 1: 3-Column Bento (2x3 KPIs | 7-Day Usage | Activity Heatmap) -->
@@ -629,6 +801,8 @@
     }
 
     // Event bindings
+    bindUpdateCard(container, callbacks);
+
     container.querySelector('#ins-open-settings')?.addEventListener('click', () => {
       callbacks?.onOpenSettings?.();
     });
@@ -714,5 +888,5 @@
   }
 
   AGY.views = AGY.views || {};
-  AGY.views.insights = { render: renderInsights };
+  AGY.views.insights = { render: renderInsights, refreshUpdateCard };
 })(window);

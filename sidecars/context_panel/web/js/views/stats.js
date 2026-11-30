@@ -23,7 +23,7 @@
     const cmdTotal = commands?.summary?.total || 0;
     const p = meta.pricing || {};
     const fam = session.fleet || null;
-    const version = document.body.getAttribute('data-version') || '0.1.5';
+    const version = document.body.getAttribute('data-version') || '0.1.6';
     const isZh = getLang() === 'zh';
     const modelDisplay = (isZh ? meta.modelLabelZh : meta.modelLabel) || meta.modelLabel || meta.model;
     const route = session.modelUsage?.route || null;
