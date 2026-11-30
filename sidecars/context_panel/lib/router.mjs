@@ -60,7 +60,7 @@ function normalizeQuery(raw) {
   return out;
 }
 
-export function createRouter({ version = '0.1.3' } = {}) {
+export function createRouter({ version = '0.1.4' } = {}) {
   const projectionStore = new ProjectionStore();
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);

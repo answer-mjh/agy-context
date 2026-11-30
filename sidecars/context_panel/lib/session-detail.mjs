@@ -3,7 +3,8 @@ import { homedir } from 'node:os';
 import { basename, extname, join } from 'node:path';
 import { isPathInside, resolveBrainDir } from './env.mjs';
 import { parseTranscriptFile, localPathFromUri } from './parser.mjs';
-import { getModelSpec, resolveModelMeta, estimateStepCost } from './pricing.mjs';
+import { resolveModelMeta } from './pricing.mjs';
+import { annotateCacheDiagnostics, buildContextObservation, resolveStepBilling } from './observation.mjs';
 import { getGeneratorMetadata } from './ls-rpc.mjs';
 import {
   MIN_OUTPUT_TOKENS_FOR_SPEED,
@@ -174,9 +175,13 @@ export function analyzeSession(convId, parsed, meta, official = null) {
 
   let totalInputTokens = 0;
   let totalCacheReadTokens = 0;
+  let totalCacheCreationTokens = 0;
   let totalOutputTokens = 0;
   let plannerInputTokens = 0;
   let plannerCacheReadTokens = 0;
+  let plannerCacheCreationTokens = 0;
+  let plannerOutputTokens = 0;
+  let plannerCost = 0;
   let latestStepSpeed = 0;
   let totalCost = 0;
   let totalToolCalls = 0;
@@ -332,29 +337,28 @@ export function analyzeSession(convId, parsed, meta, official = null) {
       lastCheckpointStepIndex = Math.max(lastCheckpointStepIndex, s.stepIndex);
       if (s.model) latestModel = s.model;
       const cpOfficial = official?.callsByStep?.get(s.stepIndex) || null;
-      const cpInput = cpOfficial ? cpOfficial.inputTokens : s.inputTokens;
-      const cpCacheRead = cpOfficial ? cpOfficial.cacheReadTokens : s.cacheReadTokens;
-      const cpCacheCreation = cpOfficial ? cpOfficial.cacheCreationTokens : 0;
-      const cpOutput = cpOfficial ? cpOfficial.outputTokens : s.outputTokens;
-      const cpModelRaw = cpOfficial?.model || cpOfficial?.responseModel || s.model || latestModel || '';
-      const cpMeta = resolveModelMeta(cpModelRaw, { at: s.createdAt });
-      const cpCost = estimateStepCost(cpModelRaw, cpInput, cpCacheRead, cpOutput, { at: s.createdAt }).cost;
+      const cpBilling = resolveStepBilling(s, cpOfficial, latestModel);
 
-      totalInputTokens += s.inputTokens;
-      totalCacheReadTokens += s.cacheReadTokens;
-      totalOutputTokens += s.outputTokens;
-      totalCost += cpCost;
+      totalInputTokens += cpBilling.inputTokens;
+      totalCacheReadTokens += cpBilling.cacheReadTokens;
+      totalCacheCreationTokens += cpBilling.cacheCreationTokens;
+      totalOutputTokens += cpBilling.outputTokens;
+      totalCost += cpBilling.cost;
 
       checkpointRecords.push({
-        model: cpModelRaw || 'checkpoint',
-        canonicalModelKey: cpMeta.canonicalKey,
-        labelEn: cpMeta.labelEn,
-        labelZh: cpMeta.labelZh,
-        inputTokens: cpInput,
-        cacheReadTokens: cpCacheRead,
-        cacheCreationTokens: cpCacheCreation,
-        outputTokens: cpOutput,
-        cost: cpCost,
+        stepIndex: s.stepIndex,
+        turnIndex: s.turnIndex,
+        createdAt: s.createdAt,
+        plannerSeq: lastPlannerSeq,
+        model: cpBilling.modelRaw || 'checkpoint',
+        canonicalModelKey: cpBilling.meta.canonicalKey,
+        labelEn: cpBilling.meta.labelEn,
+        labelZh: cpBilling.meta.labelZh,
+        inputTokens: cpBilling.inputTokens,
+        cacheReadTokens: cpBilling.cacheReadTokens,
+        cacheCreationTokens: cpBilling.cacheCreationTokens,
+        outputTokens: cpBilling.outputTokens,
+        cost: cpBilling.cost,
       });
 
       const beforePrompt = prevPromptTokens;
@@ -412,11 +416,6 @@ export function analyzeSession(convId, parsed, meta, official = null) {
       lastPlannerSeq = plannerSeq;
       if (s.model) latestModel = s.model;
 
-      totalInputTokens += s.inputTokens;
-      totalCacheReadTokens += s.cacheReadTokens;
-      totalOutputTokens += s.outputTokens;
-      plannerInputTokens += s.inputTokens;
-      plannerCacheReadTokens += s.cacheReadTokens;
       totalToolCalls += (s.toolCalls || []).length;
 
       // Prefer official streamingDuration + timeToFirstToken from language server.
@@ -600,11 +599,12 @@ export function analyzeSession(convId, parsed, meta, official = null) {
       }
 
       const officialCall = official?.callsByStep?.get(s.stepIndex) || null;
-      const callInput = officialCall ? officialCall.inputTokens : s.inputTokens;
-      const callCacheRead = officialCall ? officialCall.cacheReadTokens : s.cacheReadTokens;
-      const callCacheCreation = officialCall ? officialCall.cacheCreationTokens : 0;
-      const callOutput = officialCall ? officialCall.outputTokens : s.outputTokens;
-      const callTotalPrompt = callInput + callCacheRead + callCacheCreation;
+      const callBilling = resolveStepBilling(s, officialCall, latestModel);
+      const callInput = callBilling.inputTokens;
+      const callCacheRead = callBilling.cacheReadTokens;
+      const callCacheCreation = callBilling.cacheCreationTokens;
+      const callOutput = callBilling.outputTokens;
+      const callTotalPrompt = callBilling.totalPromptTokens;
       const reqCacheRate = callTotalPrompt > 0 ? callCacheRead / callTotalPrompt : 0;
       const callCacheStart = classifyCacheStart(reqCacheRate, callTotalPrompt);
       const callThinkingTokens = officialCall
@@ -613,16 +613,18 @@ export function analyzeSession(convId, parsed, meta, official = null) {
       const callThinkingPct = callOutput > 0 && callThinkingTokens > 0
         ? Math.min(100, Math.round((callThinkingTokens / callOutput) * 100))
         : 0;
-      const stepModelRaw = s.model || officialCall?.model || officialCall?.responseModel || '';
-      const stepMeta = resolveModelMeta(stepModelRaw, { at: s.createdAt });
-      const callCost = estimateStepCost(
-        stepModelRaw || officialCall?.responseModel,
-        callInput,
-        callCacheRead,
-        callOutput,
-        { at: s.createdAt }
-      ).cost;
+      const stepMeta = callBilling.meta;
+      const callCost = callBilling.cost;
       totalCost += callCost;
+      totalInputTokens += callInput;
+      totalCacheReadTokens += callCacheRead;
+      totalCacheCreationTokens += callCacheCreation;
+      totalOutputTokens += callOutput;
+      plannerInputTokens += callInput;
+      plannerCacheReadTokens += callCacheRead;
+      plannerCacheCreationTokens += callCacheCreation;
+      plannerOutputTokens += callOutput;
+      plannerCost += callCost;
       const callTtftMs = officialCall ? officialCall.ttftMs : stepTtftMs;
       const callStreamExact = officialCall ? officialCall.streamingMsExact : stepStreamingExact;
       const callTotalMs = officialCall && officialCall.totalMs > 0 ? officialCall.totalMs : modelDurMs;
@@ -630,6 +632,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
         callOutput,
         callStreamExact > 0 ? callStreamExact : (officialCall ? 0 : callTotalMs)
       );
+      const e2eEval = evaluateCallSpeed(callOutput, callTotalMs);
       const callStatus = officialCall?.hasError
         ? 'error'
         : (officialCall?.retries > 0 ? 'retry' : 'ok');
@@ -657,6 +660,9 @@ export function analyzeSession(convId, parsed, meta, official = null) {
         switchDirection: '',
         isColdCacheSwitch: false,
         coldSwitchFreshInputTokens: 0,
+        idleGapSec: null,
+        cacheTtlStatus: 'first',
+        cacheMissReason: '',
         netDeltaTokens,
         isCompactionDrop,
         modelLabel: stepMeta.label,
@@ -671,6 +677,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
         ttftMs: callTtftMs,
         tokensPerSec: stepTps,
         displayTokensPerSec: speedEval.displaySpeed,
+        e2eTokensPerSec: e2eEval.displaySpeed,
         rawTokensPerSec: speedEval.rawSpeed,
         isShortSample: speedEval.isShortSample,
         callStatus,
@@ -956,6 +963,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
     }
   }
 
+  const cacheTtl = annotateCacheDiagnostics(plannerSnapshots);
   const modelUsage = computeModelUsage(plannerSnapshots, checkpointRecords, lastMs);
 
   // Mark slowest and largest_growth flags across planner snapshots
@@ -1062,10 +1070,12 @@ export function analyzeSession(convId, parsed, meta, official = null) {
     ? latestOrchSnap.model
     : (latestModel || latestSnapForMeta?.rawModelId || '');
   const spec = resolveModelMeta(primaryModelId, { at: lastMs || Date.now() });
-  const plannerPromptAll = plannerInputTokens + plannerCacheReadTokens;
-  const cacheHitRate = official?.cache?.totalPromptTokens > 0
-    ? official.cache.cacheHitRate
-    : (plannerPromptAll > 0 ? plannerCacheReadTokens / plannerPromptAll : 0);
+  const totalPromptAll = totalInputTokens + totalCacheReadTokens + totalCacheCreationTokens;
+  const totalCacheHitRate = totalPromptAll > 0 ? totalCacheReadTokens / totalPromptAll : 0;
+  const plannerPromptAll = plannerInputTokens + plannerCacheReadTokens + plannerCacheCreationTokens;
+  const plannerCacheHitRate = plannerPromptAll > 0 ? plannerCacheReadTokens / plannerPromptAll : 0;
+  // Session cache hit excludes compaction calls; compaction is reported separately.
+  const cacheHitRate = plannerCacheHitRate;
   const totalSpanMs = firstMs > 0 && lastMs >= firstMs ? Math.min(lastMs - firstMs, 60_000) : 0;
   const overheadMs = totalOverheadMs;
   const totalActiveMs =
@@ -1236,6 +1246,84 @@ export function analyzeSession(convId, parsed, meta, official = null) {
         });
   }
 
+  const observation = buildContextObservation({
+    subjectId: convId,
+    compactionLimit: effectiveWindow,
+    nativeLimit: nativeWindow,
+    usedTokens: currentUsedTokens,
+    official,
+    compactedAfterLatestPlanner,
+    measuredAt: official?.updatedAt || lastMs || parsed.mtimeMs,
+  });
+
+  const compactionTotals = checkpointRecords.reduce((acc, cp) => {
+    acc.inputTokens += Math.max(0, Number(cp.inputTokens) || 0);
+    acc.cacheReadTokens += Math.max(0, Number(cp.cacheReadTokens) || 0);
+    acc.cacheCreationTokens += Math.max(0, Number(cp.cacheCreationTokens) || 0);
+    acc.outputTokens += Math.max(0, Number(cp.outputTokens) || 0);
+    acc.cost += Math.max(0, Number(cp.cost) || 0);
+    return acc;
+  }, {
+    inputTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    outputTokens: 0,
+    cost: 0,
+  });
+  const compactionPromptAll =
+    compactionTotals.inputTokens + compactionTotals.cacheReadTokens + compactionTotals.cacheCreationTokens;
+  const compactionCacheHitRate =
+    compactionPromptAll > 0 ? compactionTotals.cacheReadTokens / compactionPromptAll : 0;
+  const plannerBillableTotal =
+    plannerInputTokens + plannerCacheReadTokens + plannerCacheCreationTokens + plannerOutputTokens;
+  const compactionBillableTotal =
+    compactionTotals.inputTokens + compactionTotals.cacheReadTokens +
+    compactionTotals.cacheCreationTokens + compactionTotals.outputTokens;
+  const checkpointCalls = checkpointRecords.map((cp, index) => {
+    const totalPrompt =
+      Math.max(0, Number(cp.inputTokens) || 0) +
+      Math.max(0, Number(cp.cacheReadTokens) || 0) +
+      Math.max(0, Number(cp.cacheCreationTokens) || 0);
+    const outputTokens = Math.max(0, Number(cp.outputTokens) || 0);
+    return {
+      seq: -1,
+      checkpointSeq: index,
+      stepIndex: cp.stepIndex,
+      turnIndex: cp.turnIndex,
+      createdAt: cp.createdAt,
+      isCheckpoint: true,
+      model: cp.model,
+      actualModel: cp.model,
+      rawModelId: cp.model,
+      modelLabel: cp.labelEn,
+      modelLabelZh: cp.labelZh,
+      callRole: 'compaction',
+      callStatus: 'ok',
+      retries: 0,
+      durationMs: 0,
+      callDurationMs: 0,
+      ttftMs: 0,
+      displayTokensPerSec: 0,
+      rawTokensPerSec: 0,
+      isShortSample: false,
+      netDeltaTokens: null,
+      isCompactionDrop: true,
+      actual: {
+        inputTokens: Math.max(0, Number(cp.inputTokens) || 0),
+        cacheReadTokens: Math.max(0, Number(cp.cacheReadTokens) || 0),
+        cacheCreationTokens: Math.max(0, Number(cp.cacheCreationTokens) || 0),
+        outputTokens,
+        thinkingOutputTokens: 0,
+        thinkingPct: 0,
+        totalPromptTokens: totalPrompt,
+        totalBillableTokens: totalPrompt + outputTokens,
+        cacheHitRate: totalPrompt > 0 ? Math.max(0, Number(cp.cacheReadTokens) || 0) / totalPrompt : 0,
+        cacheStart: 'unknown',
+        cost: Math.max(0, Number(cp.cost) || 0),
+      },
+    };
+  });
+
   return {
     id: convId,
     mtimeMs: parsed.mtimeMs,
@@ -1278,12 +1366,36 @@ export function analyzeSession(convId, parsed, meta, official = null) {
         cost: totalCost,
       },
       tokens: {
-        billableTotal: totalInputTokens + totalCacheReadTokens + totalOutputTokens,
+        billableTotal:
+          totalInputTokens + totalCacheReadTokens + totalCacheCreationTokens + totalOutputTokens,
         inputTokens: totalInputTokens,
         cacheReadTokens: totalCacheReadTokens,
-        cacheCreationTokens: official?.cache?.cacheCreationTokens || 0,
+        cacheCreationTokens: totalCacheCreationTokens,
         outputTokens: totalOutputTokens,
         cacheHitRate,
+        totalCacheHitRate,
+        plannerCacheHitRate,
+        cacheTtl,
+        planner: {
+          calls: plannerSnapshots.length,
+          inputTokens: plannerInputTokens,
+          cacheReadTokens: plannerCacheReadTokens,
+          cacheCreationTokens: plannerCacheCreationTokens,
+          outputTokens: plannerOutputTokens,
+          billableTotal: plannerBillableTotal,
+          cacheHitRate: plannerCacheHitRate,
+          cost: plannerCost,
+        },
+        compaction: {
+          calls: checkpointRecords.length,
+          inputTokens: compactionTotals.inputTokens,
+          cacheReadTokens: compactionTotals.cacheReadTokens,
+          cacheCreationTokens: compactionTotals.cacheCreationTokens,
+          outputTokens: compactionTotals.outputTokens,
+          billableTotal: compactionBillableTotal,
+          cacheHitRate: compactionCacheHitRate,
+          cost: compactionTotals.cost,
+        },
         buckets: billableBuckets,
       },
       timing: {
@@ -1306,8 +1418,13 @@ export function analyzeSession(convId, parsed, meta, official = null) {
       nativeContextWindow: nativeWindow,
       maxOutput: latestSnap?.maxOutput || spec.maxOutput,
       autocompactReserve: 0,
-      usagePct: effectiveWindow > 0 ? (currentUsedTokens / effectiveWindow) * 100 : 0,
-      nativeUsagePct: nativeWindow > 0 ? (currentUsedTokens / nativeWindow) * 100 : 0,
+      usedTokens: observation.usedTokens,
+      usagePct: observation.usagePct,
+      nativeUsagePct: observation.nativeUsagePct,
+      tokenSource: observation.tokenSource,
+      tokenSourceReason: observation.tokenSourceReason,
+      compactedAfterLatestPlanner: observation.compactedAfterLatestPlanner,
+      measuredAt: observation.measuredAt,
       actual: currentActual,
       official: official
         ? {
@@ -1337,8 +1454,10 @@ export function analyzeSession(convId, parsed, meta, official = null) {
     timeline: {
       steps: plannerSnapshots,
       turns,
+      checkpoints: checkpointCalls,
     },
     modelUsage,
+    observation,
     events,
     allFileOps,
     allCommands,
@@ -1836,6 +1955,10 @@ export class SessionDetailStore {
       stats: session.stats,
       currentContext: session.currentContext,
       modelUsage: session.modelUsage,
+      observation: {
+        ...session.observation,
+        rev,
+      },
       selectedSeq: activeSeq,
       timeline: {
         steps: steps.map(s => ({
@@ -1858,8 +1981,12 @@ export class SessionDetailStore {
           ttftMs: s.ttftMs || 0,
           tokensPerSec: s.tokensPerSec || 0,
           displayTokensPerSec: s.displayTokensPerSec ?? null,
+          e2eTokensPerSec: s.e2eTokensPerSec ?? null,
           rawTokensPerSec: s.rawTokensPerSec ?? null,
           isShortSample: Boolean(s.isShortSample),
+          idleGapSec: s.idleGapSec ?? null,
+          cacheTtlStatus: s.cacheTtlStatus || 'first',
+          cacheMissReason: s.cacheMissReason || '',
           callStatus: s.callStatus || 'ok',
           retries: s.retries || 0,
           errorMessage: s.errorMessage || '',
@@ -1870,6 +1997,7 @@ export class SessionDetailStore {
           brief: (s.seq === activeSeq || s.seq === steps.length - 1) ? s.brief : null,
         })),
         turns: session.timeline.turns,
+        checkpoints: session.timeline.checkpoints || [],
       },
       events: session.events,
       fileActivity: summarizeFileActivity(session.allFileOps, activeSeq),

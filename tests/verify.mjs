@@ -20,6 +20,7 @@ import {
   resolveWeeklyQuotaWindow,
 } from '../sidecars/context_panel/lib/quota.mjs';
 import { estimateStepCost, resolveModelMeta } from '../sidecars/context_panel/lib/pricing.mjs';
+import { annotateCacheDiagnostics, buildContextObservation, resolveStepBilling } from '../sidecars/context_panel/lib/observation.mjs';
 
 async function run() {
   // 0. Unit checks for official streamingDuration & TTFT parsing
@@ -154,12 +155,101 @@ async function run() {
     `Expected cacheHitRate to exclude CHECKPOINT (0.975), got ${postCompactAnalyzed.stats.tokens.cacheHitRate}`
   );
   assert.equal(postCompactAnalyzed.stats.tokens.billableTotal, 813500);
+  assert.equal(postCompactAnalyzed.stats.tokens.planner?.billableTotal, 400500);
+  assert.equal(postCompactAnalyzed.stats.tokens.compaction?.billableTotal, 413000);
+  assert.equal(
+    postCompactAnalyzed.stats.tokens.planner.billableTotal +
+      postCompactAnalyzed.stats.tokens.compaction.billableTotal,
+    postCompactAnalyzed.stats.tokens.billableTotal
+  );
+  assert.equal(postCompactAnalyzed.timeline.checkpoints?.length, 1);
+  assert.equal(postCompactAnalyzed.timeline.checkpoints?.[0]?.isCheckpoint, true);
   assert.equal(postCompactAnalyzed.modelUsage?.compaction?.calls, 1);
   assert.ok(
     Math.abs((postCompactAnalyzed.stats?.context?.cost || 0) - (postCompactAnalyzed.modelUsage?.totalCost || 0)) < 1e-9,
     'post-compact stats.context.cost must match modelUsage.totalCost'
   );
+  assert.equal(postCompactAnalyzed.observation?.tokenSource, 'estimated');
+  assert.equal(postCompactAnalyzed.observation?.tokenSourceReason, 'post_compaction_estimate');
+  assert.equal(postCompactAnalyzed.observation?.usedTokens, postCompactAnalyzed.currentContext.composition.total);
   console.log(`[verify] Post-compaction context reset OK: ${postCompactAnalyzed.currentContext.composition.total} tokens`);
+
+  // 0b-2. Unified observation & shared step billing unit tests
+  const obsMeasuredBd = buildContextObservation({
+    subjectId: 's1',
+    compactionLimit: 512000,
+    nativeLimit: 1000000,
+    usedTokens: 128000,
+    official: { hasBreakdown: true, usedTokens: 128000, usage: { totalPromptTokens: 120000 } },
+    compactedAfterLatestPlanner: false,
+    measuredAt: 1700000000000,
+  });
+  assert.equal(obsMeasuredBd.tokenSource, 'measured');
+  assert.equal(obsMeasuredBd.tokenSourceReason, 'official_breakdown');
+  assert.ok(Math.abs(obsMeasuredBd.usagePct - 25) < 1e-6);
+  const obsMeasuredUsage = buildContextObservation({
+    subjectId: 's1',
+    compactionLimit: 512000,
+    usedTokens: 51200,
+    official: { hasBreakdown: false, usedTokens: 0, usage: { totalPromptTokens: 51200 } },
+    compactedAfterLatestPlanner: false,
+  });
+  assert.equal(obsMeasuredUsage.tokenSource, 'measured');
+  assert.equal(obsMeasuredUsage.tokenSourceReason, 'official_usage');
+  const obsTranscriptEst = buildContextObservation({
+    subjectId: 's1',
+    compactionLimit: 512000,
+    usedTokens: 25600,
+    official: null,
+    compactedAfterLatestPlanner: false,
+  });
+  assert.equal(obsTranscriptEst.tokenSource, 'estimated');
+  assert.equal(obsTranscriptEst.tokenSourceReason, 'transcript_estimate');
+  const obsUnavailable = buildContextObservation({
+    subjectId: 's1',
+    compactionLimit: 512000,
+    usedTokens: 0,
+    official: null,
+    compactedAfterLatestPlanner: true,
+  });
+  assert.equal(obsUnavailable.tokenSource, 'unavailable');
+  assert.equal(obsUnavailable.tokenSourceReason, 'no_data');
+  const stepBill = resolveStepBilling(
+    { type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', inputTokens: 10, cacheReadTokens: 20, outputTokens: 5, createdAt: '2026-11-28T00:00:00Z' },
+    { inputTokens: 100, cacheReadTokens: 900, cacheCreationTokens: 50, outputTokens: 20 }
+  );
+  assert.equal(stepBill.totalPromptTokens, 1050);
+  assert.equal(stepBill.totalBillableTokens, 1070);
+  console.log('[verify] Unified observation & resolveStepBilling unit checks OK');
+
+  // 0b-3. Cache 5m TTL status & miss reason attribution unit tests
+  const cacheSnaps = [
+    { seq: 0, createdAt: '2026-11-30T00:00:00Z', canonicalModelKey: 'm-neon', historyEpoch: 0, actual: { totalPromptTokens: 1000, cacheStart: 'cold' } },
+    { seq: 1, createdAt: '2026-11-30T00:01:00Z', canonicalModelKey: 'm-neon', historyEpoch: 0, actual: { totalPromptTokens: 2000, cacheStart: 'warm' } },
+    { seq: 2, createdAt: '2026-11-30T00:04:20Z', canonicalModelKey: 'm-neon', historyEpoch: 0, actual: { totalPromptTokens: 3000, cacheStart: 'partial' } },
+    { seq: 3, createdAt: '2026-11-30T00:10:00Z', canonicalModelKey: 'm-neon', historyEpoch: 0, actual: { totalPromptTokens: 4000, cacheStart: 'cold' } },
+    { seq: 4, createdAt: '2026-11-30T00:10:10Z', canonicalModelKey: 'm-hydro', historyEpoch: 0, isRoleSwitch: true, isColdCacheSwitch: true, actual: { totalPromptTokens: 5000, cacheStart: 'cold' } },
+    { seq: 5, createdAt: '2026-11-30T00:10:20Z', canonicalModelKey: 'm-hydro', historyEpoch: 1, isCompactionDrop: true, actual: { totalPromptTokens: 2500, cacheStart: 'cold' } },
+  ];
+  const ttlSummary = annotateCacheDiagnostics(cacheSnaps);
+  assert.equal(cacheSnaps[0].cacheTtlStatus, 'first');
+  assert.equal(cacheSnaps[0].cacheMissReason, 'first_turn');
+  assert.equal(cacheSnaps[1].cacheTtlStatus, 'fresh');
+  assert.equal(cacheSnaps[1].cacheMissReason, '');
+  assert.equal(cacheSnaps[2].cacheTtlStatus, 'warning');
+  assert.equal(cacheSnaps[2].idleGapSec, 200);
+  assert.equal(cacheSnaps[2].cacheMissReason, 'ttl_warning');
+  assert.equal(cacheSnaps[3].cacheTtlStatus, 'expired');
+  assert.equal(cacheSnaps[3].idleGapSec, 340);
+  assert.equal(cacheSnaps[3].cacheMissReason, 'ttl_expired');
+  assert.equal(cacheSnaps[4].cacheMissReason, 'model_switch');
+  assert.equal(cacheSnaps[5].cacheMissReason, 'compaction');
+  assert.equal(ttlSummary.missSummary.first_turn, 1);
+  assert.equal(ttlSummary.missSummary.ttl_warning, 1);
+  assert.equal(ttlSummary.missSummary.ttl_expired, 1);
+  assert.equal(ttlSummary.missSummary.model_switch, 1);
+  assert.equal(ttlSummary.missSummary.compaction, 1);
+  console.log('[verify] Cache 5m TTL & miss reason attribution unit checks OK');
 
   // 0c. Weekly quota parsing & window resolution unit tests
   assert.equal(inferModelQuotaPool('gemini-4-neon-high'), 'gemini');
@@ -707,6 +797,25 @@ async function run() {
         }
       }
       console.log('[verify] Parallel session+step, omitSessions=1 & slim payload OK');
+
+      // 4a-2. Cross-page Insights vs Session reconciliation check
+      const insightsAllRes = await fetch(`${server.url}/api/insights?range=all`);
+      assert.equal(insightsAllRes.status, 200);
+      const insightsAll = await insightsAllRes.json();
+      const matchedIns = (insightsAll.sessions || []).find(item => item.id === health.latestSessionId);
+      assert.ok(matchedIns, 'latest session must exist in Insights range=all');
+      assert.ok(s.observation && s.observation.tokenSource, 'session observation missing');
+      assert.equal(matchedIns.billableTokens, s.stats.tokens.billableTotal, 'Insights vs Session billableTokens mismatch');
+      assert.ok(Math.abs(matchedIns.cost - s.stats.context.cost) < 1e-6, 'Insights vs Session cost mismatch');
+      assert.ok(Math.abs(matchedIns.cacheHitRate - s.stats.tokens.cacheHitRate) < 1e-6, 'Insights vs Session cacheHitRate mismatch');
+      assert.equal(matchedIns.requestsCount, s.stats.context.requests, 'Insights vs Session requestsCount mismatch');
+      assert.equal(matchedIns.latestPromptTokens, s.observation.usedTokens, 'Insights vs Session usedTokens mismatch');
+      assert.ok(Math.abs(matchedIns.windowUsagePct - s.observation.usagePct) < 1e-6, 'Insights vs Session usagePct mismatch');
+      assert.equal(matchedIns.tokenSource, s.observation.tokenSource, 'Insights vs Session tokenSource mismatch');
+      assert.ok(s.stats?.tokens?.cacheTtl && typeof s.stats.tokens.cacheTtl.warnSec === 'number', 'session cacheTtl summary missing');
+      assert.ok(['first', 'fresh', 'warning', 'expired'].includes(firstCallSnap.cacheTtlStatus), 'step cacheTtlStatus missing');
+      assert.ok('e2eTokensPerSec' in firstCallSnap, 'step e2eTokensPerSec missing');
+      console.log('[verify] Cross-page Insights vs Session reconciliation OK');
     }
 
     // 4b. Rendered HTML embeds window.__AGY_INIT_PREFS__=

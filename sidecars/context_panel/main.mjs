@@ -40,7 +40,7 @@ function readPluginVersion() {
       // ignore
     }
   }
-  return '0.1.3';
+  return '0.1.4';
 }
 
 function parseCliArgs(argv) {

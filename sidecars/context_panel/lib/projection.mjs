@@ -2,7 +2,8 @@ import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileS
 import { join } from 'node:path';
 import { formatLocalDateKey, resolveBrainDir, resolveDataDir, toMillis } from './env.mjs';
 import { parseTranscriptFile } from './parser.mjs';
-import { getModelSpec } from './pricing.mjs';
+import { resolveModelMeta } from './pricing.mjs';
+import { buildContextObservation, resolveStepBilling } from './observation.mjs';
 import { readConversationMetaMap } from './sqlite-meta.mjs';
 import { getGeneratorMetadata, getUserQuotaSummary } from './ls-rpc.mjs';
 import { inferModelQuotaPool, resolveWeeklyQuotaWindow } from './quota.mjs';
@@ -16,12 +17,12 @@ import {
   parseOfficialContext,
 } from './official-context.mjs';
 
-const CACHE_VERSION = 12;
+const CACHE_VERSION = 13;
 const SLICE_MS = 5 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
 function resolveQuotaPool(modelId) {
-  const pool = getModelSpec(modelId).quotaPool;
+  const pool = resolveModelMeta(modelId).quotaPool;
   return pool && pool !== 'other' ? pool : inferModelQuotaPool(modelId);
 }
 
@@ -42,6 +43,11 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
   const transcriptModel = [...parsed.steps].reverse()
     .find(step => step.type === 'PLANNER_RESPONSE' && step.model)?.model || '';
   const official = parseOfficialContext(officialRaw, { modelId: transcriptModel });
+  const officialStepTokens = new Map(
+    (official?.chatSteps || [])
+      .filter(item => Number.isInteger(item?.stepIndex) && item.stepIndex >= 0)
+      .map(item => [item.stepIndex, item.tokens])
+  );
 
   const daily = {}; // dateKey -> { inputTokens, cacheReadTokens, outputTokens, billableTokens, cost, requests, turnsSet, toolCalls }
   const slices = {}; // `${bucketMs}|${pool}` -> { t, p, in, cr, ceIn, ceCr, out, bill, cost, req, turns, tools }
@@ -68,11 +74,14 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
   let lastMs = 0;
   let totalInput = 0;
   let totalCacheRead = 0;
+  let totalCacheCreation = 0;
   let totalOutput = 0;
   let plannerInput = 0;
   let plannerCacheRead = 0;
+  let plannerCacheCreation = 0;
   let totalCost = 0;
   let totalRequests = 0;
+  let checkpointsCount = 0;
   let totalToolCalls = 0;
   let totalToolDurationMs = 0;
   let totalModelDurationMs = 0;
@@ -86,6 +95,8 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
   let latestPromptTokens = 0;
   let latestModel = '';
   let latestWindow = 0;
+  let lastEstimatedBaseTokens = 0;
+  let latestSnapComposition = null;
   let prevStepMs = 0;
   let prevStepType = '';
   let lastPool = '';
@@ -116,6 +127,7 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
         date: dk,
         inputTokens: 0,
         cacheReadTokens: 0,
+        cacheCreationTokens: 0,
         cacheEligibleInput: 0,
         cacheEligibleRead: 0,
         outputTokens: 0,
@@ -140,6 +152,7 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
         p,
         in: 0,
         cr: 0,
+        cc: 0,
         ceIn: 0,
         ceCr: 0,
         out: 0,
@@ -226,45 +239,48 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
 
     if (s.type === 'CHECKPOINT') {
       lastCheckpointStepIndex = Math.max(lastCheckpointStepIndex, s.stepIndex);
-      totalRequests++;
+      checkpointsCount++;
       if (s.model) {
         models.add(s.model);
         latestModel = s.model;
       }
-      totalInput += s.inputTokens;
-      totalCacheRead += s.cacheReadTokens;
-      totalOutput += s.outputTokens;
-      totalCost += s.cost;
+      const cpOfficial = official?.callsByStep?.get(s.stepIndex) || null;
+      const cpBilling = resolveStepBilling(s, cpOfficial, latestModel);
+      totalInput += cpBilling.inputTokens;
+      totalCacheRead += cpBilling.cacheReadTokens;
+      totalCacheCreation += cpBilling.cacheCreationTokens;
+      totalOutput += cpBilling.outputTokens;
+      totalCost += cpBilling.cost;
 
       for (const key of Object.keys(cum)) cum[key] = 0;
-      const checkpointTokens = s.tokensEst || 0;
+      const checkpointTokens = Math.max(0, officialStepTokens.get(s.stepIndex) || s.tokensEst || 0);
       cum.injected += checkpointTokens;
       latestPromptTokens = checkpointTokens;
 
       const dayEntry = ensureDay(s.dateKey);
       if (dayEntry) {
-        dayEntry.inputTokens += s.inputTokens;
-        dayEntry.cacheReadTokens += s.cacheReadTokens;
-        dayEntry.outputTokens += s.outputTokens;
-        dayEntry.billableTokens += s.totalBillableTokens;
-        dayEntry.cost += s.cost;
-        dayEntry.requests++;
+        dayEntry.inputTokens += cpBilling.inputTokens;
+        dayEntry.cacheReadTokens += cpBilling.cacheReadTokens;
+        dayEntry.cacheCreationTokens += cpBilling.cacheCreationTokens;
+        dayEntry.outputTokens += cpBilling.outputTokens;
+        dayEntry.billableTokens += cpBilling.totalBillableTokens;
+        dayEntry.cost += cpBilling.cost;
       }
 
-      const cpPool = resolveQuotaPool(s.model || latestModel);
+      const cpPool = resolveQuotaPool(cpBilling.modelRaw || latestModel);
       if (cpPool !== 'other') lastPool = cpPool;
       const cpSlice = ensureSlice(s.createdMs, cpPool);
       if (cpSlice) {
-        cpSlice.in += s.inputTokens;
-        cpSlice.cr += s.cacheReadTokens;
-        cpSlice.out += s.outputTokens;
-        cpSlice.bill += s.totalBillableTokens;
-        cpSlice.cost += s.cost;
-        cpSlice.req++;
+        cpSlice.in += cpBilling.inputTokens;
+        cpSlice.cr += cpBilling.cacheReadTokens;
+        cpSlice.cc += cpBilling.cacheCreationTokens;
+        cpSlice.out += cpBilling.outputTokens;
+        cpSlice.bill += cpBilling.totalBillableTokens;
+        cpSlice.cost += cpBilling.cost;
       }
 
-      billableBuckets.injected += s.totalPromptTokens;
-      billableBuckets.assistant += s.outputTokens;
+      billableBuckets.injected += cpBilling.totalPromptTokens;
+      billableBuckets.assistant += cpBilling.outputTokens;
       prevStepMs = s.createdMs || prevStepMs;
       prevStepType = s.type;
       continue;
@@ -279,13 +295,19 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
         latestWindow = s.contextWindow || latestWindow;
       }
 
-      totalInput += s.inputTokens;
-      totalCacheRead += s.cacheReadTokens;
-      totalOutput += s.outputTokens;
-      plannerInput += s.inputTokens;
-      plannerCacheRead += s.cacheReadTokens;
-      totalCost += s.cost;
-      if (s.totalPromptTokens > 0) {
+      const officialCall = official?.callsByStep?.get(s.stepIndex) || null;
+      const prBilling = resolveStepBilling(s, officialCall, latestModel);
+      totalInput += prBilling.inputTokens;
+      totalCacheRead += prBilling.cacheReadTokens;
+      totalCacheCreation += prBilling.cacheCreationTokens;
+      totalOutput += prBilling.outputTokens;
+      plannerInput += prBilling.inputTokens;
+      plannerCacheRead += prBilling.cacheReadTokens;
+      plannerCacheCreation += prBilling.cacheCreationTokens;
+      totalCost += prBilling.cost;
+      if (prBilling.totalPromptTokens > 0) {
+        latestPromptTokens = prBilling.totalPromptTokens;
+      } else if (s.totalPromptTokens > 0) {
         latestPromptTokens = s.totalPromptTokens;
       }
 
@@ -335,9 +357,24 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
       responseAnswerEst += s.answerTokensEst || 0;
       responseToolEst += s.toolCallTokensEst || 0;
 
+      // Snapshot this step's composition BEFORE appending its output, matching session-detail.mjs.
+      const stepVisSum = cum.user + cum.injected + cum.skills + cum.thinking + cum.assistant + cum.tools + cum.media + cum.other;
+      const stepEffectivePrompt = prBilling.totalPromptTokens > 0
+        ? prBilling.totalPromptTokens
+        : (s.totalPromptTokens > 0 ? s.totalPromptTokens : stepVisSum);
+      const stepBarCum = {
+        ...cum,
+        assistant: cum.assistant + cum.thinking + cum.toolCall,
+        thinking: 0,
+        tools: cum.toolResult,
+      };
+      const stepEstimated = estimateComposition(stepBarCum, stepEffectivePrompt, official);
+      lastEstimatedBaseTokens = stepEstimated.fixedApplied || stepEstimated.composition.systemBase;
+      latestSnapComposition = stepEstimated.composition;
+
       // Prompt composition is measured from the official fixed sections when
       // available; response output is split by transcript estimates.
-      const billingComposition = estimateComposition(cum, s.totalPromptTokens, official).composition;
+      const billingComposition = estimateComposition(cum, prBilling.totalPromptTokens || s.totalPromptTokens, official).composition;
       for (const key of Object.keys(billableBuckets)) {
         billableBuckets[key] += billingComposition[key] || 0;
       }
@@ -346,9 +383,9 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
         answer: s.answerTokensEst,
         tool: s.toolCallTokensEst,
       });
-      billableBuckets.thinking += Math.round(s.outputTokens * outputSplit.thinking);
-      billableBuckets.assistant += Math.round(s.outputTokens * outputSplit.answer);
-      billableBuckets.tools += Math.round(s.outputTokens * outputSplit.tool);
+      billableBuckets.thinking += Math.round(prBilling.outputTokens * outputSplit.thinking);
+      billableBuckets.assistant += Math.round(prBilling.outputTokens * outputSplit.answer);
+      billableBuckets.tools += Math.round(prBilling.outputTokens * outputSplit.tool);
 
       // Update cumulative visible history with this response
       cum.thinking += s.thinkingTokensEst || 0;
@@ -358,27 +395,29 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
 
       const dayEntry = ensureDay(s.dateKey);
       if (dayEntry) {
-        dayEntry.inputTokens += s.inputTokens;
-        dayEntry.cacheReadTokens += s.cacheReadTokens;
-        dayEntry.cacheEligibleInput += s.inputTokens;
-        dayEntry.cacheEligibleRead += s.cacheReadTokens;
-        dayEntry.outputTokens += s.outputTokens;
-        dayEntry.billableTokens += s.totalBillableTokens;
-        dayEntry.cost += s.cost;
+        dayEntry.inputTokens += prBilling.inputTokens;
+        dayEntry.cacheReadTokens += prBilling.cacheReadTokens;
+        dayEntry.cacheCreationTokens += prBilling.cacheCreationTokens;
+        dayEntry.cacheEligibleInput += prBilling.inputTokens + prBilling.cacheCreationTokens;
+        dayEntry.cacheEligibleRead += prBilling.cacheReadTokens;
+        dayEntry.outputTokens += prBilling.outputTokens;
+        dayEntry.billableTokens += prBilling.totalBillableTokens;
+        dayEntry.cost += prBilling.cost;
         dayEntry.requests++;
       }
 
-      const prPool = resolveQuotaPool(s.model || latestModel);
+      const prPool = resolveQuotaPool(prBilling.modelRaw || latestModel);
       if (prPool !== 'other') lastPool = prPool;
       const prSlice = ensureSlice(s.createdMs, prPool);
       if (prSlice) {
-        prSlice.in += s.inputTokens;
-        prSlice.cr += s.cacheReadTokens;
-        prSlice.ceIn += s.inputTokens;
-        prSlice.ceCr += s.cacheReadTokens;
-        prSlice.out += s.outputTokens;
-        prSlice.bill += s.totalBillableTokens;
-        prSlice.cost += s.cost;
+        prSlice.in += prBilling.inputTokens;
+        prSlice.cr += prBilling.cacheReadTokens;
+        prSlice.cc += prBilling.cacheCreationTokens;
+        prSlice.ceIn += prBilling.inputTokens + prBilling.cacheCreationTokens;
+        prSlice.ceCr += prBilling.cacheReadTokens;
+        prSlice.out += prBilling.outputTokens;
+        prSlice.bill += prBilling.totalBillableTokens;
+        prSlice.cost += prBilling.cost;
         prSlice.req++;
       }
 
@@ -456,30 +495,31 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
     thinking: 0,
     tools: cum.toolResult,
   };
+  const postCompactVisSum = barCum.user + barCum.injected + barCum.skills + barCum.assistant + barCum.tools + barCum.media + barCum.other;
   let effectivePrompt;
   let latestComposition;
   if (compactedAfterLatestPlanner) {
-    effectivePrompt = officialFixedTotal + visSum;
-    latestComposition = estimateComposition(barCum, effectivePrompt, official).composition;
+    const baseForPostCompact = officialFixedTotal > 0 ? officialFixedTotal : lastEstimatedBaseTokens;
+    const postCompactTotal = baseForPostCompact + postCompactVisSum;
+    latestComposition = estimateComposition(barCum, postCompactTotal, official).composition;
+    effectivePrompt = latestComposition.total;
   } else {
     const latestOfficialComposition = official?.hasBreakdown
       ? officialCompositionWithSplit(official, {
           thinking: responseThinkingEst,
           answer: responseAnswerEst,
           tool: responseToolEst,
+          media: cum.media,
         })
       : null;
-    effectivePrompt = official?.usedTokens || latestPromptTokens || visSum;
     latestComposition = latestOfficialComposition
-      || estimateComposition(barCum, effectivePrompt, official).composition;
+      || latestSnapComposition
+      || estimateComposition(barCum, latestPromptTokens || visSum, official).composition;
+    effectivePrompt = official?.usedTokens || latestComposition?.total || 0;
   }
 
-  const cacheEligibleInputTokens = official?.cache?.totalPromptTokens > 0
-    ? (official.cache.inputTokens + official.cache.cacheCreationTokens)
-    : plannerInput;
-  const cacheEligibleReadTokens = official?.cache?.totalPromptTokens > 0
-    ? official.cache.cacheReadTokens
-    : plannerCacheRead;
+  const cacheEligibleInputTokens = plannerInput + plannerCacheCreation;
+  const cacheEligibleReadTokens = plannerCacheRead;
   const totalPromptAll = cacheEligibleInputTokens + cacheEligibleReadTokens;
   const cacheHitRate = totalPromptAll > 0 ? cacheEligibleReadTokens / totalPromptAll : 0;
   const activeDurationMs =
@@ -491,9 +531,18 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
 
   const metaUpdatedMs = meta?.lastModifiedTime ? toMillis(meta.lastModifiedTime) : 0;
   const updatedMs = Math.max(lastMs, metaUpdatedMs, parsed.mtimeMs);
-  const spec = getModelSpec(latestModel, { at: updatedMs || Date.now() });
+  const spec = resolveModelMeta(latestModel, { at: updatedMs || Date.now() });
   const effectiveWindow = official?.maxContextTokens || latestWindow || spec.contextWindow;
   const nativeWindow = Math.max(official?.nativeContextWindow || 0, spec.contextWindow, effectiveWindow);
+  const observation = buildContextObservation({
+    subjectId: convId,
+    compactionLimit: effectiveWindow,
+    nativeLimit: nativeWindow,
+    usedTokens: effectivePrompt,
+    official,
+    compactedAfterLatestPlanner,
+    measuredAt: official?.updatedAt || updatedMs,
+  });
 
   const officialTotals = official?.timing?.totals || null;
   const effectiveStreamMs = totalStreamingMs > 0
@@ -516,6 +565,7 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
     stepCount: parsed.steps.length,
     turnsCount: Math.max(turnsCount, totalRequests > 0 ? 1 : 0),
     requestsCount: totalRequests,
+    checkpointsCount,
     toolCallsCount: totalToolCalls,
     models: [...models],
     latestModel: latestModel || 'unknown',
@@ -523,15 +573,19 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
     contextWindow: effectiveWindow,
     nativeContextWindow: nativeWindow,
     contextSource: official?.hasBreakdown ? 'official' : (official ? 'official-usage' : 'transcript'),
-    latestPromptTokens: effectivePrompt,
-    windowUsagePct: effectiveWindow > 0 ? Math.min(100, (effectivePrompt / effectiveWindow) * 100) : 0,
-    nativeWindowUsagePct: nativeWindow > 0 ? Math.min(100, (effectivePrompt / nativeWindow) * 100) : 0,
+    tokenSource: observation.tokenSource,
+    tokenSourceReason: observation.tokenSourceReason,
+    observation,
+    latestPromptTokens: observation.usedTokens,
+    windowUsagePct: observation.usagePct,
+    nativeWindowUsagePct: observation.nativeUsagePct,
     totalInputTokens: totalInput,
     totalCacheReadTokens: totalCacheRead,
+    totalCacheCreationTokens: totalCacheCreation,
     cacheEligibleInputTokens,
     cacheEligibleReadTokens,
     totalOutputTokens: totalOutput,
-    totalBillableTokens: totalInput + totalCacheRead + totalOutput,
+    totalBillableTokens: totalInput + totalCacheRead + totalCacheCreation + totalOutput,
     cacheHitRate,
     totalCost,
     activeDurationMs,
@@ -837,6 +891,7 @@ export class ProjectionStore {
       billableTokens: 0,
       inputTokens: 0,
       cacheReadTokens: 0,
+      cacheCreationTokens: 0,
       outputTokens: 0,
       cost: 0,
       cacheHitRate: 0,
@@ -905,6 +960,7 @@ export class ProjectionStore {
       let rangeBillable = 0;
       let rangeInput = 0;
       let rangeCache = 0;
+      let rangeCacheCreation = 0;
       let rangeCacheEligIn = 0;
       let rangeCacheEligRead = 0;
       let rangeOutput = 0;
@@ -919,6 +975,7 @@ export class ProjectionStore {
         rangeBillable = c.totalBillableTokens;
         rangeInput = c.totalInputTokens;
         rangeCache = c.totalCacheReadTokens;
+        rangeCacheCreation = c.totalCacheCreationTokens || 0;
         rangeCacheEligIn = c.cacheEligibleInputTokens ?? c.totalInputTokens;
         rangeCacheEligRead = c.cacheEligibleReadTokens ?? c.totalCacheReadTokens;
         rangeOutput = c.totalOutputTokens;
@@ -933,6 +990,7 @@ export class ProjectionStore {
             rangeBillable += sl.bill || 0;
             rangeInput += sl.in || 0;
             rangeCache += sl.cr || 0;
+            rangeCacheCreation += sl.cc || 0;
             rangeCacheEligIn += sl.ceIn || 0;
             rangeCacheEligRead += sl.ceCr || 0;
             rangeOutput += sl.out || 0;
@@ -949,6 +1007,7 @@ export class ProjectionStore {
             rangeBillable += dObj.billableTokens || 0;
             rangeInput += dObj.inputTokens || 0;
             rangeCache += dObj.cacheReadTokens || 0;
+            rangeCacheCreation += dObj.cacheCreationTokens || 0;
             rangeCacheEligIn += dObj.cacheEligibleInput ?? dObj.inputTokens ?? 0;
             rangeCacheEligRead += dObj.cacheEligibleRead ?? dObj.cacheReadTokens ?? 0;
             rangeOutput += dObj.outputTokens || 0;
@@ -1005,6 +1064,7 @@ export class ProjectionStore {
       kpi.billableTokens += rangeBillable;
       kpi.inputTokens += rangeInput;
       kpi.cacheReadTokens += rangeCache;
+      kpi.cacheCreationTokens += rangeCacheCreation;
       kpi.outputTokens += rangeOutput;
       kpiCacheEligibleInput += rangeCacheEligIn;
       kpiCacheEligibleRead += rangeCacheEligRead;
@@ -1042,10 +1102,16 @@ export class ProjectionStore {
         latestModel: c.latestModel,
         latestModelLabel: c.latestModelLabel,
         contextWindow: c.contextWindow,
+        nativeContextWindow: c.nativeContextWindow,
+        contextSource: c.contextSource || 'transcript',
+        tokenSource: c.tokenSource || 'estimated',
+        tokenSourceReason: c.tokenSourceReason || '',
+        observation: c.observation || null,
         latestPromptTokens: c.latestPromptTokens,
         windowUsagePct: c.windowUsagePct,
         turnsCount: range === 'all' && !selectedDay ? c.turnsCount : rangeTurns,
         requestsCount: range === 'all' && !selectedDay ? c.requestsCount : rangeRequests,
+        checkpointsCount: c.checkpointsCount || 0,
         toolCallsCount: rangeToolCalls,
         billableTokens: rangeBillable,
         cacheHitRate: rangeCacheEligIn + rangeCacheEligRead > 0 ? rangeCacheEligRead / (rangeCacheEligIn + rangeCacheEligRead) : c.cacheHitRate,

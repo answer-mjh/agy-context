@@ -6,6 +6,15 @@
     const { stats, meta, commands, timeline } = session;
     const cs = stats.context || {};
     const ts = stats.tokens || {};
+    const tokenPlanner = ts.planner || null;
+    const tokenCompaction = ts.compaction || null;
+    const cacheTitle = [
+      t('cacheHitFormula'),
+      `${fmtTokens(ts.cacheReadTokens || 0)} / (${fmtTokens(ts.inputTokens || 0)} + ${fmtTokens(ts.cacheReadTokens || 0)} + ${fmtTokens(ts.cacheCreationTokens || 0)})`,
+      tokenPlanner && tokenCompaction && tokenCompaction.calls > 0
+        ? `${t('tokenSplitPlanner')} ${fmtPct(tokenPlanner.cacheHitRate, 2)} · ${t('tokenSplitCompaction')} ${fmtPct(tokenCompaction.cacheHitRate, 2)} · ${t('tokenSplitTotal')} ${fmtPct(ts.totalCacheHitRate ?? ts.cacheHitRate, 2)}`
+        : '',
+    ].filter(Boolean).join('\n');
     const tm = stats.timing || {};
     const evSum = cs.eventsSummary || {};
     const fileOps = cs.fileOps || { read: 0, written: 0, searched: 0, images: 0 };
@@ -14,7 +23,7 @@
     const cmdTotal = commands?.summary?.total || 0;
     const p = meta.pricing || {};
     const fam = session.fleet || null;
-    const version = document.body.getAttribute('data-version') || '0.1.3';
+    const version = document.body.getAttribute('data-version') || '0.1.4';
     const isZh = getLang() === 'zh';
     const modelDisplay = (isZh ? meta.modelLabelZh : meta.modelLabel) || meta.modelLabel || meta.model;
     const route = session.modelUsage?.route || null;
@@ -23,7 +32,39 @@
 
     const pricingTitle = `${t('pricingHint')}\n${modelDisplay}\nIn: $${p.inputPerM}/1M · Cache: $${p.cacheReadPerM}/1M · Out: $${p.outputPerM}/1M${p.isFallback ? ' (fallback)' : ''}`;
     const primarySpeed = tm.latestOutputTokensPerSec > 0 ? tm.latestOutputTokensPerSec : (tm.outputTokensPerSec || 0);
-    const showAvg = tm.latestOutputTokensPerSec > 0 && tm.outputTokensPerSec > 0 && tm.latestOutputTokensPerSec !== tm.outputTokensPerSec;
+    const speedMode = callbacks?.speedMode === 'e2e' ? 'e2e' : 'decode';
+    const displayedSpeed = speedMode === 'e2e' ? (tm.endToEndTokensPerSec || 0) : primarySpeed;
+    const showAvg = speedMode === 'decode' && tm.latestOutputTokensPerSec > 0 && tm.outputTokensPerSec > 0 && tm.latestOutputTokensPerSec !== tm.outputTokensPerSec;
+    const ttlInfo = ts.cacheTtl || null;
+    let ttlBadgeHtml = '';
+    if (ttlInfo && Number(ttlInfo.lastCallMs) > 0) {
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - Number(ttlInfo.lastCallMs)) / 1000));
+      const elapsedText = elapsedSec >= 3600
+        ? '>60m'
+        : elapsedSec >= 60
+          ? `${Math.floor(elapsedSec / 60)}m${elapsedSec % 60 > 0 ? `${elapsedSec % 60}s` : ''}`
+          : `${elapsedSec}s`;
+      const warnSec = Number(ttlInfo.warnSec) || 180;
+      const expireSec = Number(ttlInfo.expireSec) || 300;
+      const ttlCls = elapsedSec >= expireSec ? 'is-expired' : elapsedSec >= warnSec ? 'is-warning' : 'is-fresh';
+      const ttlLabel = elapsedSec >= expireSec ? t('cacheTtlExpired') : elapsedSec >= warnSec ? t('cacheTtlWarn') : t('cacheTtlFresh');
+      const missLabels = {
+        first_turn: t('cacheMissFirstTurn'),
+        compaction: t('cacheMissCompaction'),
+        model_switch: t('cacheMissModelSwitch'),
+        ttl_expired: t('cacheMissTtlExpired'),
+        ttl_warning: t('cacheMissTtlWarning'),
+        other: t('cacheMissOther'),
+      };
+      const missParts = Object.entries(ttlInfo.missSummary || {})
+        .filter(([, cnt]) => Number(cnt) > 0)
+        .map(([key, cnt]) => `${missLabels[key] || key} ×${cnt}`);
+      const ttlTip = [
+        ttlInfo.lastCallAt ? `${t('callsColTime')}: ${ttlInfo.lastCallAt}` : '',
+        missParts.length > 0 ? `${t('cacheMissBreakdown')}: ${missParts.join(' · ')}` : '',
+      ].filter(Boolean).join('\n');
+      ttlBadgeHtml = `<span class="cache-ttl-badge ${ttlCls} mono" title="${escHtml(ttlTip)}">${escHtml(ttlLabel)} ${escHtml(elapsedText)}</span>`;
+    }
     const speedLines = [
       tm.speedSource === 'streaming' ? t('speedTooltipStreaming') : t('speedTooltipEstimated'),
       tm.latestOutputTokensPerSec > 0 ? `${t('latestSpeedLabel')}: ${tm.latestOutputTokensPerSec} tok/s` : '',
@@ -229,15 +270,31 @@
         <div class="card">
           <div class="card-header">
             <span class="card-title">⛁ ${escHtml(t('tokenStats'))}</span>
-            <span class="card-subtitle mono">${escHtml(t('cacheHit'))} ${escHtml(fmtPct(ts.cacheHitRate, 2))}</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              ${ttlBadgeHtml}
+              <span class="card-subtitle mono" style="cursor:help" title="${escHtml(cacheTitle)}">${escHtml(t('cacheHit'))} ${escHtml(fmtPct(ts.cacheHitRate, 2))}${tokenCompaction && tokenCompaction.calls > 0 ? ` · ${escHtml(t('tokenSplitCompaction'))} ${tokenCompaction.calls}` : ''}</span>
+            </div>
           </div>
+          ${tokenPlanner && tokenCompaction && tokenCompaction.calls > 0 ? `
+            <div class="dsh-token-split">
+              <span><span class="dsh-token-split-key">${escHtml(t('tokenSplitPlanner'))}</span> ${tokenPlanner.calls} · ${escHtml(fmtTokens(tokenPlanner.billableTotal || 0))}</span>
+              <span><span class="dsh-token-split-key">${escHtml(t('tokenSplitCompaction'))}</span> ${tokenCompaction.calls} · ${escHtml(fmtTokens(tokenCompaction.billableTotal || 0))}</span>
+              <span><span class="dsh-token-split-key">${escHtml(t('tokenSplitTotal'))}</span> ${escHtml(fmtTokens(ts.billableTotal || 0))}</span>
+            </div>
+          ` : ''}
           <div id="ctx-token-donut"></div>
         </div>
 
         <div class="card">
           <div class="card-header">
             <span class="card-title">◷ ${escHtml(t('timingStats'))}</span>
-            <span class="card-subtitle mono" style="cursor:help" title="${escHtml(speedTitle)}">${escHtml(t('outputSpeed'))} ${primarySpeed} tok/s${showAvg ? ` (${escHtml(t('speedAvgShort'))} ${tm.outputTokensPerSec})` : ''}</span>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <span class="speed-mode-toggle" role="group">
+                <button class="speed-mode-btn ${speedMode === 'decode' ? 'active' : ''}" type="button" data-stats-speed="decode">${escHtml(t('speedModeDecode'))}</button>
+                <button class="speed-mode-btn ${speedMode === 'e2e' ? 'active' : ''}" type="button" data-stats-speed="e2e">${escHtml(t('speedModeE2e'))}</button>
+              </span>
+              <span class="card-subtitle mono" style="cursor:help" title="${escHtml(speedTitle)}">${escHtml(t('outputSpeed'))} ${displayedSpeed} tok/s${showAvg ? ` (${escHtml(t('speedAvgShort'))} ${tm.outputTokensPerSec})` : ''}</span>
+            </div>
           </div>
           <div id="ctx-timing-donut"></div>
           ${AGY.charts.renderTimingRibbonHtml(timeline?.steps || [], tm.totalActiveMs || 0)}
@@ -299,21 +356,67 @@
     container.querySelector('#ctx-go-insights')?.addEventListener('click', () => {
       callbacks?.onGoInsights?.();
     });
+
+    container.querySelectorAll('[data-stats-speed]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        callbacks?.onChangeSpeedMode?.(btn.getAttribute('data-stats-speed') || 'decode');
+      });
+    });
+  }
+
+  function resolveObservationMeta(t, tokenSource, tokenSourceReason) {
+    if (tokenSource === 'unavailable') {
+      return {
+        cls: 'is-unavailable',
+        label: t('sourceUnavailable'),
+        tip: t('sourceTipUnavailable'),
+      };
+    }
+    if (tokenSource === 'measured') {
+      return {
+        cls: 'is-measured',
+        label: t('sourceMeasured'),
+        tip: tokenSourceReason === 'official_usage' ? t('sourceTipMeasuredUsage') : t('sourceTipMeasuredBreakdown'),
+      };
+    }
+    if (tokenSourceReason === 'post_compaction_estimate') {
+      return {
+        cls: 'is-estimated',
+        label: t('sourcePostCompactEstimated'),
+        tip: t('sourceTipPostCompact'),
+      };
+    }
+    return {
+      cls: 'is-estimated',
+      label: t('sourceEstimated'),
+      tip: t('sourceTipEstimated'),
+    };
   }
 
   function renderCurrentContext(container, session) {
     const { t, fmtTokens, escHtml } = AGY.i18n;
     const { meta, currentContext } = session;
+    const obs = session.observation || null;
     const comp = currentContext?.composition || {};
-    const usagePct = Number(currentContext?.usagePct || 0);
-    const nativeUsagePct = Number(currentContext?.nativeUsagePct || 0);
-    const nativeWindow = Number(currentContext?.nativeContextWindow || meta.contextWindow || 0);
-    const pctColor = usagePct >= 80 ? 'var(--danger)' : usagePct >= 60 ? 'var(--warn)' : 'var(--ink)';
+    const usedTokens = obs ? obs.usedTokens : (currentContext?.usedTokens ?? comp.total ?? 0);
+    const usagePct = obs ? Number(obs.usagePct || 0) : Number(currentContext?.usagePct || 0);
+    const nativeUsagePct = obs ? Number(obs.nativeUsagePct || 0) : Number(currentContext?.nativeUsagePct || 0);
+    const effectiveWindow = obs?.compactionLimit || currentContext?.contextWindow || 0;
+    const nativeWindow = obs?.nativeLimit || Number(currentContext?.nativeContextWindow || meta.contextWindow || 0);
+    const fallbackSource = String(meta.contextSource || '').startsWith('official') ? 'measured' : 'estimated';
+    const tokenSource = obs?.tokenSource || currentContext?.tokenSource || fallbackSource;
+    const tokenSourceReason = obs?.tokenSourceReason || currentContext?.tokenSourceReason || '';
+    const sourceMeta = resolveObservationMeta(t, tokenSource, tokenSourceReason);
+    const isUnavailable = tokenSource === 'unavailable';
+    const pctColor = isUnavailable
+      ? 'var(--ink-muted)'
+      : usagePct >= 80
+        ? 'var(--danger)'
+        : usagePct >= 60
+          ? 'var(--warn)'
+          : 'var(--ink)';
     const isZh = AGY.i18n.getLang() === 'zh';
     const modelDisplay = (isZh ? meta.modelLabelZh : meta.modelLabel) || meta.modelLabel || meta.model;
-    const accessLabel = String(meta.contextSource || '').startsWith('official')
-      ? (isZh ? '官方' : 'official')
-      : (isZh ? '估算' : 'estimated');
 
     container.innerHTML = `
       <div class="card">
@@ -323,19 +426,20 @@
         </div>
         <div class="dsh-ctx-head-stats">
           <div>
-            <span class="dsh-ctx-big">${escHtml(fmtTokens(comp.total || 0))}</span>
-            <span class="card-subtitle mono"> / ${escHtml(fmtTokens(currentContext?.contextWindow || 0))} tokens · ${escHtml(t('effectiveWindow'))}</span>
+            <span class="dsh-ctx-big">${isUnavailable ? '—' : escHtml(fmtTokens(usedTokens))}</span>
+            <span class="card-subtitle mono"> / ${escHtml(fmtTokens(effectiveWindow))} tokens · ${escHtml(t('effectiveWindow'))}</span>
           </div>
           <div style="display:flex;align-items:baseline;gap:5px">
-            <span class="dsh-ctx-pct" style="color:${pctColor}">${usagePct.toFixed(1)}%</span>
+            <span class="dsh-ctx-pct" style="color:${pctColor}">${isUnavailable ? '—' : `${usagePct.toFixed(1)}%`}</span>
             <span class="card-subtitle">${escHtml(t('ctxUsedLabel'))}</span>
           </div>
         </div>
-        <div class="card-subtitle mono" style="margin-bottom:6px">
-          ${escHtml(t('nativeWindow'))} ${escHtml(fmtTokens(nativeWindow))} · ${nativeUsagePct.toFixed(1)}% · ${escHtml(accessLabel)}
+        <div class="card-subtitle mono" style="margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <span>${escHtml(t('nativeWindow'))} ${escHtml(fmtTokens(nativeWindow))} · ${isUnavailable ? '—' : `${nativeUsagePct.toFixed(1)}%`}</span>
+          <span class="obs-source-badge ${sourceMeta.cls}" title="${escHtml(sourceMeta.tip)}">${escHtml(sourceMeta.label)}</span>
         </div>
         ${AGY.charts.renderCompositionBarHtml(comp, {
-          contextWindow: currentContext?.contextWindow || 0,
+          contextWindow: effectiveWindow,
           autocompactReserve: currentContext?.autocompactReserve || 0,
           maxOutput: currentContext?.maxOutput || 0,
         })}

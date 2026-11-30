@@ -2176,6 +2176,30 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   border-color: color-mix(in srgb, var(--good) 35%, transparent);
 }
 
+.calls-role-badge.is-compaction {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+}
+
+.calls-row.is-checkpoint {
+  background: color-mix(in srgb, var(--warn) 4%, transparent);
+}
+
+.dsh-token-split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 2px 2px 6px;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.dsh-token-split-key {
+  color: var(--ink-subtle, var(--ink-muted));
+  font-weight: 600;
+}
+
 .calls-cache-hi {
   color: #0ea5e9;
   font-weight: 600;
@@ -2458,6 +2482,106 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink-secondary);
+}
+
+.obs-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: help;
+}
+
+.obs-source-badge.is-measured {
+  color: var(--good);
+  background: color-mix(in srgb, var(--good) 12%, transparent);
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+}
+
+.obs-source-badge.is-estimated {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
+.obs-source-badge.is-unavailable {
+  color: var(--ink-muted);
+  background: var(--surface-well);
+}
+
+.cache-ttl-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: help;
+}
+
+.cache-ttl-badge.is-fresh {
+  color: var(--good);
+  background: color-mix(in srgb, var(--good) 12%, transparent);
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+}
+
+.cache-ttl-badge.is-warning {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
+.cache-ttl-badge.is-expired {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+
+.calls-miss-pill {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid color-mix(in srgb, var(--warn) 42%, var(--border));
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+
+.speed-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface-well);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 1px;
+  gap: 1px;
+}
+
+.speed-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.speed-mode-btn:hover { color: var(--ink); }
+.speed-mode-btn.active {
+  background: var(--pill-active-bg);
+  color: var(--pill-active-ink);
 }
 
 /* ═══ DSH Responsive Breakpoints ═══ */

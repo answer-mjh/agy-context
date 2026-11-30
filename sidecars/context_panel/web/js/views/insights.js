@@ -390,7 +390,28 @@
                   </div>
                   <div class="session-card-meta">
                     <span class="card-subtitle mono">${escHtml(s.latestModelLabel)}</span>
-                    <span class="pill mono" style="font-size:10px">${Number(s.windowUsagePct || 0).toFixed(1)}% · ${escHtml(fmtTokens(s.latestPromptTokens))}</span>
+                    ${(() => {
+                      const obs = s.observation || null;
+                      const src = obs?.tokenSource || s.tokenSource || 'estimated';
+                      const reason = obs?.tokenSourceReason || s.tokenSourceReason || '';
+                      const used = obs ? obs.usedTokens : s.latestPromptTokens;
+                      const pct = obs ? Number(obs.usagePct || 0) : Number(s.windowUsagePct || 0);
+                      const srcLabel = src === 'unavailable'
+                        ? t('sourceUnavailable')
+                        : src === 'measured'
+                          ? t('sourceMeasured')
+                          : (reason === 'post_compaction_estimate' ? t('sourcePostCompactEstimated') : t('sourceEstimated'));
+                      const tip = src === 'unavailable'
+                        ? t('sourceTipUnavailable')
+                        : src === 'measured'
+                          ? (reason === 'official_usage' ? t('sourceTipMeasuredUsage') : t('sourceTipMeasuredBreakdown'))
+                          : (reason === 'post_compaction_estimate' ? t('sourceTipPostCompact') : t('sourceTipEstimated'));
+                      const pillCls = src === 'measured' ? 'is-measured' : src === 'unavailable' ? 'is-unavailable' : 'is-estimated';
+                      const text = src === 'unavailable'
+                        ? srcLabel
+                        : `${pct.toFixed(1)}% · ${fmtTokens(used)} · ${srcLabel}`;
+                      return `<span class="pill mono obs-source-badge ${pillCls}" style="font-size:10px" title="${escHtml(tip)}">${escHtml(text)}</span>`;
+                    })()}
                   </div>
                 </div>
               `).join('')}

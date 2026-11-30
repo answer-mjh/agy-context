@@ -64,6 +64,7 @@
     events: { type: 'all', collapsed: false, limit: 50 },
     models: { collapsed: false },
     calls: { collapsed: false, filter: 'all', page: 1, pageSize: 20 },
+    speedMode: 'decode',
     files: { kind: 'all', search: '', sortBy: 'ops', expanded: new Set(), collapsed: false, limit: 50 },
     commands: { status: 'all', search: '', program: '', collapsed: false, limit: 50 },
     fleet: {
@@ -794,6 +795,12 @@
 
   function renderStatsSection(host) {
     AGY.views.stats.render(host, appState.sessionData, {
+      speedMode: appState.speedMode,
+      onChangeSpeedMode: (mode) => {
+        appState.speedMode = mode === 'e2e' ? 'e2e' : 'decode';
+        renderStatsSection(host);
+        renderCallsSection(document.getElementById('ctx-calls-host'));
+      },
       onJump: (target) => {
         if (target === 'user') {
           appState.browser.viewMode = 'categories';
@@ -1013,12 +1020,19 @@
 
   function renderCallsSection(host) {
     if (!host || !AGY.views.calls) return;
-    const steps = appState.sessionData?.timeline?.steps || [];
+    const timeline = appState.sessionData?.timeline || {};
+    const steps = [...(timeline.steps || []), ...(timeline.checkpoints || [])]
+      .sort((a, b) => (Date.parse(a.createdAt) || 0) - (Date.parse(b.createdAt) || 0));
     AGY.views.calls.render(
       host,
       steps,
-      Object.assign({}, appState.calls, { pinnedSeq: appState.timeline.pinnedSeq }),
+      Object.assign({}, appState.calls, { pinnedSeq: appState.timeline.pinnedSeq, speedMode: appState.speedMode }),
       {
+        onChangeSpeedMode: (mode) => {
+          appState.speedMode = mode === 'e2e' ? 'e2e' : 'decode';
+          renderStatsSection(document.getElementById('ctx-stats-host'));
+          renderCallsSection(host);
+        },
         onToggleCollapse: (nextCollapsed, opts) => {
           appState.calls.collapsed = typeof nextCollapsed === 'boolean' ? nextCollapsed : !appState.calls.collapsed;
           if (!opts?.silent) renderCallsSection(host);

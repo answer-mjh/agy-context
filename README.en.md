@@ -82,6 +82,10 @@ Then open **Customizations → agy-context**, enable the plugin and the **Antigr
 
 ## Changelog
 
+### v0.1.4
+- **Fixed totals not matching timeline steps**: Token Stats now splits Planned / Compaction / Total, and Recent Calls includes `CHECKPOINT` rows with a Compaction badge.
+- **Clarified cache accounting**: the primary cache-hit rate uses planned calls; the tooltip also shows compaction and combined rates. Billable, input and output totals now accumulate official per-call values including `cacheCreationTokens`.
+
 ### v0.1.3
 - **Orchestrator vs Executor / Model Usage card & route pill**: localized model/effort labels, cold-switch tracking, 0ms folding, and left-aligned Tool Calls layout.
 - **Unified pricing & compaction reconciliation**: aligned official dated rates and included `CHECKPOINT` compaction costs so cards match top billing totals.
