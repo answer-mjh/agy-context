@@ -67,6 +67,14 @@
             <option value="hide" ${prefs.fleetTab === 'hide' ? 'selected' : ''}>${escHtml(t('fleetHideTab'))}</option>
           </select>
         </div>
+
+        <div class="setting-row">
+          <span>${escHtml(t('prefBillingDay'))}</span>
+          <select class="select" data-pref="billingDay">
+            <option value="0" ${!(Number(prefs.billingDay) >= 1 && Number(prefs.billingDay) <= 31) ? 'selected' : ''}>${escHtml(t('prefBillingDayUnset'))}</option>
+            ${Array.from({ length: 31 }, (_, idx) => idx + 1).map(day => `<option value="${day}" ${Number(prefs.billingDay) === day ? 'selected' : ''}>${day}${escHtml(t('prefBillingDayUnit'))}</option>`).join('')}
+          </select>
+        </div>
       </div>
     `;
 
@@ -78,7 +86,9 @@
 
     container.querySelectorAll('[data-pref]').forEach(sel => {
       sel.addEventListener('change', () => {
-        callbacks?.onSavePref?.({ [sel.getAttribute('data-pref')]: sel.value });
+        const key = sel.getAttribute('data-pref');
+        const val = key === 'billingDay' ? Number(sel.value) : sel.value;
+        callbacks?.onSavePref?.({ [key]: val });
       });
     });
   }

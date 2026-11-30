@@ -12,6 +12,9 @@ export const DEFAULT_PREFS = Object.freeze({
   fleetTab: 'show',
   filesSort: 'ops',
   toolsSort: 'count',
+  quotaWindow: 'tightest',
+  quotaDirection: 'remaining',
+  billingDay: 0,
 });
 
 const ALLOWED_ENUMS = {
@@ -24,6 +27,8 @@ const ALLOWED_ENUMS = {
   fleetTab: new Set(['show', 'hide']),
   filesSort: new Set(['ops', 'changes', 'name']),
   toolsSort: new Set(['count', 'tokens', 'name']),
+  quotaWindow: new Set(['tightest', '5h', '7d']),
+  quotaDirection: new Set(['remaining', 'used']),
 };
 
 function getPrefsPath() {
@@ -36,6 +41,13 @@ export function sanitizePrefs(raw) {
   for (const [key, allowed] of Object.entries(ALLOWED_ENUMS)) {
     if (typeof raw[key] === 'string' && allowed.has(raw[key])) {
       next[key] = raw[key];
+    }
+  }
+  const rawDay = raw.billingDay;
+  if (rawDay !== undefined && rawDay !== null && rawDay !== '') {
+    const parsedDay = Number(rawDay);
+    if (Number.isInteger(parsedDay) && parsedDay >= 0 && parsedDay <= 31) {
+      next.billingDay = parsedDay;
     }
   }
   return next;

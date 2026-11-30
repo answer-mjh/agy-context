@@ -15,6 +15,9 @@
       timelineMode: 'total',
       browserBaseline: 'prev_turn',
       fleetTab: 'show',
+      quotaWindow: 'tightest',
+      quotaDirection: 'remaining',
+      billingDay: 0,
     },
     settingsOpen: false,
     // Insights state
@@ -22,6 +25,8 @@
     insightsFilters: {
       range: '30d',
       quotaPool: 'all',
+      quotaWindow: 'tightest',
+      quotaDirection: 'remaining',
       day: '',
       workspace: '',
       q: '',
@@ -251,11 +256,16 @@
     renderTopbar();
     renderSettings();
     renderMain();
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'billingDay') && appState.page === 'insights' && !isAuxPane) {
+      loadInsights(false);
+    }
   }
 
   function applyPrefsToState(patch) {
     AGY.i18n.setLang(appState.prefs.lang);
     if (!patch || patch.insightsRange) appState.insightsFilters.range = appState.prefs.insightsRange;
+    if (!patch || patch.quotaWindow) appState.insightsFilters.quotaWindow = appState.prefs.quotaWindow || 'tightest';
+    if (!patch || patch.quotaDirection) appState.insightsFilters.quotaDirection = appState.prefs.quotaDirection || 'remaining';
     if (!patch || patch.timelineGranularity) appState.timeline.granularity = appState.prefs.timelineGranularity;
     if (!patch || patch.timelineMode) appState.timeline.mode = appState.prefs.timelineMode;
     if (!patch || patch.browserBaseline) appState.browser.baseline = appState.prefs.browserBaseline;
@@ -427,6 +437,9 @@
   async function loadInsights(force = false) {
     if (isAuxPane) return;
     const query = Object.assign({}, appState.insightsFilters, force ? { force: 1 } : {});
+    delete query.hmMetric;
+    delete query.quotaWindow;
+    delete query.quotaDirection;
     if (query.range !== 'weekly_quota' || query.quotaPool === 'all') {
       delete query.quotaPool;
     }
@@ -702,6 +715,10 @@
         onLocalFilterChange: (patch) => {
           Object.assign(appState.insightsFilters, patch);
           renderMain();
+        },
+        onQuotaPrefChange: (patch) => {
+          Object.assign(appState.insightsFilters, patch);
+          savePrefPatch(patch);
         },
         onOpenSettings: () => {
           appState.settingsOpen = true;

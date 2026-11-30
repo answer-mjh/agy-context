@@ -3,7 +3,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearLsCache, getGeneratorMetadata } from '../sidecars/context_panel/lib/ls-rpc.mjs';
+import { clearLsCache, getGeneratorMetadata, getUserQuotaSummary, getUserStatus } from '../sidecars/context_panel/lib/ls-rpc.mjs';
 import { ProjectionStore } from '../sidecars/context_panel/lib/projection.mjs';
 import { createRouter, startStandaloneServer } from '../sidecars/context_panel/lib/router.mjs';
 import {
@@ -19,6 +19,13 @@ import {
   parseUserQuotaSummary,
   resolveWeeklyQuotaWindow,
 } from '../sidecars/context_panel/lib/quota.mjs';
+import {
+  QuotaRunwayTracker,
+  buildQuotaOverview,
+  computeBillingRenewal,
+  parseUserStatus,
+  resolveQuotaWindowView,
+} from '../sidecars/context_panel/lib/quota-runway.mjs';
 import { estimateStepCost, resolveModelMeta } from '../sidecars/context_panel/lib/pricing.mjs';
 import { annotateCacheDiagnostics, buildContextObservation, resolveStepBilling } from '../sidecars/context_panel/lib/observation.mjs';
 
@@ -311,6 +318,117 @@ async function run() {
   assert.equal(winFallback.source, 'fallback_calendar_week');
   assert.equal(winFallback.cycleEndMs - winFallback.cycleStartMs, WEEKLY_WINDOW_MS);
   console.log('[verify] Weekly quota parsing & window resolution OK');
+
+  // 0c-bis. Dual-window (5h/7d/tightest), AI credits, billing renewal & 45m burn-rate/runway tests
+  assert.equal(parseUserStatus(null), null);
+  assert.equal(parseUserStatus({}), null);
+  const parsedStatus = parseUserStatus({
+    userStatus: {
+      planStatus: {
+        planInfo: { planName: 'Google AI Ultra', teamsTier: 'ULTRA', canBuyMoreCredits: true },
+      },
+      userTier: {
+        id: 'tier-ultra',
+        name: 'Google AI Ultra',
+        availableCredits: [
+          { creditType: 'PROMPT_CREDITS', creditAmount: '999' },
+          { creditType: 'CREDIT_TYPE_FLOW_CREDITS', creditAmount: 500 },
+          { creditType: 'CREDIT_TYPE_GOOGLE_ONE_AI', creditAmount: '1250', minimumCreditAmountForUsage: '10' },
+          { creditType: 'GOOGLE_AI_STUDIO', creditAmount: 50 },
+        ],
+      },
+    },
+  });
+  assert.ok(parsedStatus);
+  assert.equal(parsedStatus.planName, 'Google AI Ultra');
+  assert.equal(parsedStatus.credits.length, 2);
+  assert.equal(parsedStatus.totalCredits, 1300);
+
+  const renewalSameDay = computeBillingRenewal(15, new Date(2026, 1, 15, 18, 0, 0).getTime());
+  assert.equal(renewalSameDay.daysUntilRenewal, 0);
+  assert.equal(renewalSameDay.nextRenewalDate, '2026-02-15');
+  const renewalFebClamp = computeBillingRenewal(31, new Date(2026, 1, 10, 9, 0, 0).getTime());
+  assert.equal(renewalFebClamp.daysUntilRenewal, 18);
+  assert.equal(renewalFebClamp.nextRenewalDate, '2026-02-28');
+  const renewalNextMonth = computeBillingRenewal(5, new Date(2026, 10, 20, 12, 0, 0).getTime());
+  assert.equal(renewalNextMonth.daysUntilRenewal, 15);
+  assert.equal(renewalNextMonth.nextRenewalDate, '2026-12-05');
+  assert.equal(computeBillingRenewal(0), null);
+  assert.equal(computeBillingRenewal(32), null);
+
+  const samplePoolEntry = {
+    window5h: { remainingFraction: 0.8, remainingPct: 80, usedPct: 20, resetAt: nowMs + 3_600_000, runway: { status: 'safe_until_reset' } },
+    window7d: { remainingFraction: 0.35, remainingPct: 35, usedPct: 65, resetAt: nowMs + 86_400_000, runway: { status: 'at_risk' } },
+  };
+  const viewTightest = resolveQuotaWindowView(samplePoolEntry, 'tightest', 'used', nowMs);
+  assert.equal(viewTightest.effectiveWindow, '7d');
+  assert.equal(viewTightest.selectedByTightest, true);
+  assert.equal(viewTightest.displayPct, 65);
+  const view5h = resolveQuotaWindowView(samplePoolEntry, '5h', 'remaining', nowMs);
+  assert.equal(view5h.effectiveWindow, '5h');
+  assert.equal(view5h.displayPct, 80);
+  const viewTie = resolveQuotaWindowView(
+    {
+      window5h: { remainingFraction: 0.5, resetAt: nowMs + 1000 },
+      window7d: { remainingFraction: 0.5, resetAt: nowMs + 9000 },
+    },
+    'tightest',
+    'remaining',
+    nowMs
+  );
+  assert.equal(viewTie.effectiveWindow, '5h');
+
+  const tmpTrackerDir = mkdtempSync(join(tmpdir(), 'agy-runway-'));
+  try {
+    const persistFile = join(tmpTrackerDir, 'quota-samples.json');
+    const tracker = new QuotaRunwayTracker({ persistPath: persistFile });
+    const t0 = nowMs;
+    const resetSoon = t0 + 2 * 3_600_000;
+    tracker.record('gemini:5h', 0.9, t0, resetSoon);
+    assert.equal(tracker.estimate('gemini:5h', t0 + 30_000).status, 'insufficient_data');
+    // Drop 30% over 30 minutes => 60%/h burn; 60% remaining => exhausts in 1h (< 2h reset) => at_risk
+    tracker.record('gemini:5h', 0.6, t0 + 30 * 60_000, resetSoon);
+    const riskEst = tracker.estimate('gemini:5h', t0 + 30 * 60_000);
+    assert.equal(riskEst.status, 'at_risk');
+    assert.equal(riskEst.burnRatePctPerHour, 60);
+    assert.equal(riskEst.estExhaustMs, 3_600_000);
+
+    // Slow burn: 2% drop over 30m => 4%/h; 78% left => ~19.5h >> 2h reset => safe_until_reset
+    tracker.record('premium:5h', 0.8, t0, resetSoon);
+    tracker.record('premium:5h', 0.78, t0 + 30 * 60_000, resetSoon);
+    const safeEst = tracker.estimate('premium:5h', t0 + 30 * 60_000);
+    assert.equal(safeEst.status, 'safe_until_reset');
+    assert.equal(safeEst.burnRatePctPerHour, 4);
+
+    // Recovery jump clears old burn slope and flags recoveredRecently
+    tracker.record('gemini:5h', 1.0, t0 + 35 * 60_000, resetSoon + 5 * 3_600_000);
+    const recEst = tracker.estimate('gemini:5h', t0 + 35 * 60_000);
+    assert.equal(recEst.recoveredRecently, true);
+    assert.equal(recEst.status, 'insufficient_data');
+
+    // Stationary observation > minSpan => safe_until_reset with 0%/h
+    tracker.record('gemini:5h', 1.0, t0 + 38 * 60_000, resetSoon + 5 * 3_600_000);
+    const stationary = tracker.estimate('gemini:5h', t0 + 38 * 60_000);
+    assert.equal(stationary.status, 'safe_until_reset');
+    assert.equal(stationary.burnRatePctPerHour, 0);
+
+    // Exhausted
+    tracker.record('other:5h', 0, t0, resetSoon);
+    assert.equal(tracker.estimate('other:5h', t0).status, 'exhausted');
+
+    const overview = buildQuotaOverview(parsedQuotaSingle, parsedStatus, tracker, {
+      nowMs: t0 + 38 * 60_000,
+      billingDay: 15,
+    });
+    assert.equal(overview.available, true);
+    assert.equal(overview.pools.length, 2);
+    assert.equal(overview.account.totalCredits, 1300);
+    assert.ok(overview.renewal && overview.renewal.billingDay === 15);
+    assert.ok(overview.pools[0].window5h && overview.pools[0].window7d && overview.pools[0].tightest);
+  } finally {
+    rmSync(tmpTrackerDir, { recursive: true, force: true });
+  }
+  console.log('[verify] Quota 5h/7d/tightest, credits, billing renewal & 45m runway checks OK');
 
   // 0d. Per-call telemetry diagnostics & 2-pass orchestrator/executor attribution tests
   assert.equal(classifyCacheStart(0.05, 1000), 'cold');
@@ -831,32 +949,75 @@ async function run() {
     }
     console.log('[verify] Rendered HTML window.__AGY_INIT_PREFS__ injection OK');
 
-    // 5. Prefs GET/POST (including weekly_quota roundtrip without mutating saved pref)
+    // 5. Prefs GET/POST (including weekly_quota & quota/billing prefs roundtrip without mutating saved pref)
     const prefsGet = await fetch(`${server.url}/api/prefs`);
     assert.equal(prefsGet.status, 200);
     const currentPrefs = await prefsGet.json();
     const prefsWeeklyPost = await fetch(`${server.url}/api/prefs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ insightsRange: 'weekly_quota' }),
+      body: JSON.stringify({
+        insightsRange: 'weekly_quota',
+        quotaWindow: '7d',
+        quotaDirection: 'used',
+        billingDay: 25,
+      }),
     });
     assert.equal(prefsWeeklyPost.status, 200);
     const prefsWeeklySaved = await prefsWeeklyPost.json();
     assert.equal(prefsWeeklySaved.insightsRange, 'weekly_quota');
+    assert.equal(prefsWeeklySaved.quotaWindow, '7d');
+    assert.equal(prefsWeeklySaved.quotaDirection, 'used');
+    assert.equal(prefsWeeklySaved.billingDay, 25);
     const prefsRestore = await fetch(`${server.url}/api/prefs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lang: currentPrefs.lang, insightsRange: currentPrefs.insightsRange }),
+      body: JSON.stringify({
+        lang: currentPrefs.lang,
+        insightsRange: currentPrefs.insightsRange,
+        quotaWindow: currentPrefs.quotaWindow || 'tightest',
+        quotaDirection: currentPrefs.quotaDirection || 'remaining',
+        billingDay: currentPrefs.billingDay ?? 0,
+      }),
     });
     assert.equal(prefsRestore.status, 200);
     console.log('[verify] Prefs GET/POST OK');
 
-    // 6. ls-rpc inFlightMetadata deduplication & ProjectionStore refresh deduplication
+    // 6. ls-rpc inFlightMetadata/quota/userStatus deduplication & ProjectionStore refresh deduplication
     let rpcHits = 0;
+    const endpointHits = {};
     const mockLs = createHttpServer((req, res) => {
       rpcHits++;
+      const ep = String(req.url || '').split('/').pop();
+      endpointHits[ep] = (endpointHits[ep] || 0) + 1;
       setTimeout(() => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (ep === 'GetUserStatus') {
+          res.end(JSON.stringify({
+            userStatus: {
+              planStatus: { planInfo: { planName: 'Google AI Pro' } },
+              userTier: {
+                name: 'Google AI Pro',
+                availableCredits: [{ creditType: 'GOOGLE_ONE_AI', creditAmount: 880 }],
+              },
+            },
+          }));
+          return;
+        }
+        if (ep === 'RetrieveUserQuotaSummary') {
+          res.end(JSON.stringify({
+            groups: [
+              {
+                displayName: 'Gemini Models',
+                buckets: [
+                  { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.72, resetTime: '2026-12-01T00:00:00Z' },
+                  { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.85, resetTime: '2026-12-05T00:00:00Z' },
+                ],
+              },
+            ],
+          }));
+          return;
+        }
         res.end(JSON.stringify({ generatorMetadata: [{ stepIndices: [1], chatModel: { model: 'gemini-4-neon-high' } }] }));
       }, 40);
     });
@@ -869,16 +1030,24 @@ async function run() {
       process.env.ANTIGRAVITY_CSRF_TOKEN = 'test-csrf-token';
       clearLsCache();
 
-      const [m1, m2] = await Promise.all([
+      const [m1, m2, q1, q2, u1, u2] = await Promise.all([
         getGeneratorMetadata('dedup-conv-1'),
         getGeneratorMetadata('dedup-conv-1'),
+        getUserQuotaSummary(),
+        getUserQuotaSummary(),
+        getUserStatus(),
+        getUserStatus(),
       ]);
-      assert.equal(rpcHits, 1, `concurrent getGeneratorMetadata must coalesce into 1 RPC, got ${rpcHits}`);
+      assert.equal(rpcHits, 3, `concurrent metadata/quota/status calls must coalesce to 3 RPCs, got ${rpcHits}`);
       assert.equal(m1.length, 1);
       assert.equal(m2.length, 1);
+      assert.equal(q1.groups.length, 1);
+      assert.equal(q2.groups.length, 1);
+      assert.equal(u1.totalCredits, 880);
+      assert.equal(u2.totalCredits, 880);
 
       const mForce = await getGeneratorMetadata('dedup-conv-1', { force: true });
-      assert.equal(rpcHits, 2, 'force=true must bypass cache/inFlight');
+      assert.equal(rpcHits, 4, 'force=true must bypass cache/inFlight');
       assert.equal(mForce.length, 1);
       clearLsCache();
     } finally {

@@ -2616,3 +2616,166 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   .fleet-lane-ticks { margin-left: 0; }
   .fleet-task-owner { margin-left: 0; }
 }
+
+/* ═══ Quota Overview & Runway Strip ═══ */
+.dsh-quota-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dsh-quota-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dsh-quota-controls,
+.dsh-quota-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dsh-quota-all-btn {
+  padding: 2px 9px;
+  font-size: 11px;
+}
+
+.dsh-acct-pill.is-credits {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.dsh-acct-btn {
+  cursor: pointer;
+  background: var(--surface);
+}
+.dsh-acct-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.dsh-acct-btn.is-muted {
+  color: var(--ink-muted);
+}
+
+.dsh-quota-pools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.dsh-quota-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: var(--card-shadow);
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.dsh-quota-card.is-clickable { cursor: pointer; }
+.dsh-quota-card.is-clickable:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+.dsh-quota-card.active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+}
+
+.dsh-quota-card-top,
+.dsh-quota-card-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dsh-quota-pool-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dsh-quota-wtag {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-well);
+}
+
+.dsh-quota-pct {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.dsh-quota-bar-track {
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-well);
+  overflow: hidden;
+}
+
+.dsh-quota-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  transition: width 0.2s ease;
+}
+
+.dsh-runway-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.dsh-runway-pill.is-safe {
+  color: var(--good);
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+  background: color-mix(in srgb, var(--good) 10%, transparent);
+}
+
+.dsh-runway-pill.is-risk {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: var(--warn-soft);
+}
+
+.dsh-runway-pill.is-exhausted {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.dsh-runway-pill.is-sampling {
+  color: var(--ink-muted);
+  background: var(--surface-well);
+}
+
+.dsh-runway-rec {
+  padding-left: 4px;
+  border-left: 1px solid currentColor;
+  font-size: 10px;
+  opacity: 0.9;
+}

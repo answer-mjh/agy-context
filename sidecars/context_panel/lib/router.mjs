@@ -60,7 +60,7 @@ function normalizeQuery(raw) {
   return out;
 }
 
-export function createRouter({ version = '0.1.4' } = {}) {
+export function createRouter({ version = '0.1.5' } = {}) {
   const projectionStore = new ProjectionStore();
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);
@@ -159,6 +159,15 @@ export function createRouter({ version = '0.1.4' } = {}) {
       range: data.range,
       quotaPool: data.quotaPool || 'all',
       weeklyQuotaReset: data.weeklyQuota?.resetAt || data.weeklyQuota?.cycleEndMs || 0,
+      quotaPools: (data.quotaOverview?.pools || []).map(p => [
+        p.pool,
+        p.window5h?.remainingPct ?? null,
+        p.window7d?.remainingPct ?? null,
+        p.tightest?.runway?.status || '',
+        p.tightest?.runway?.burnRatePctPerHour ?? null,
+      ]),
+      credits: data.quotaOverview?.account?.totalCredits ?? null,
+      billingDay: data.quotaOverview?.renewal?.billingDay ?? 0,
       selectedDay: data.selectedDay,
     });
     if (!force && q.rev && q.rev === rev) {

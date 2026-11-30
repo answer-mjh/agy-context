@@ -82,6 +82,9 @@ Then open **Customizations → agy-context**, enable the plugin and the **Antigr
 
 ## Changelog
 
+### v0.1.5
+- **Dual-window Quota Runway & AI Credits**: added an Insights top strip with instant `Tightest / 5h / 7d` and `Left / Used` toggles, `GetUserStatus` plan & AI credits balance (with optional local billing-day renewal countdown), and 45-minute rolling burn-rate (`%/h`) & exhaustion runway forecasting.
+
 ### v0.1.4
 - **Fixed totals not matching timeline steps**: Token Stats now splits Planned / Compaction / Total, and Recent Calls includes `CHECKPOINT` rows with a Compaction badge.
 - **Clarified cache accounting**: the primary cache-hit rate uses planned calls; the tooltip also shows compaction and combined rates. Billable, input and output totals now accumulate official per-call values including `cacheCreationTokens`.

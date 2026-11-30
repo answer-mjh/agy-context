@@ -5,8 +5,10 @@ import { parseTranscriptFile } from './parser.mjs';
 import { resolveModelMeta } from './pricing.mjs';
 import { buildContextObservation, resolveStepBilling } from './observation.mjs';
 import { readConversationMetaMap } from './sqlite-meta.mjs';
-import { getGeneratorMetadata, getUserQuotaSummary } from './ls-rpc.mjs';
+import { getGeneratorMetadata, getUserQuotaSummary, getUserStatus } from './ls-rpc.mjs';
+import { loadPrefs } from './prefs.mjs';
 import { inferModelQuotaPool, resolveWeeklyQuotaWindow } from './quota.mjs';
+import { QuotaRunwayTracker, buildQuotaOverview } from './quota-runway.mjs';
 import {
   MIN_OUTPUT_TOKENS_FOR_SPEED,
   MIN_STREAM_MS,
@@ -612,6 +614,7 @@ export class ProjectionStore {
     this.loaded = false;
     this.lastScanMs = 0;
     this.refreshPromise = null;
+    this.runwayTracker = new QuotaRunwayTracker({ persistPath: join(resolveDataDir(), 'quota-samples.json') });
   }
 
   loadDiskCache() {
@@ -765,11 +768,17 @@ export class ProjectionStore {
     const cmdFilter = typeof query.cmd === 'string' ? query.cmd.trim() : '';
     const sortBy = ['recent', 'tokens', 'context', 'cost'].includes(query.sort) ? query.sort : 'recent';
 
-    let weeklyQuota = null;
-    if (range === 'weekly_quota') {
-      const quotaSummary = await getUserQuotaSummary({ force });
-      weeklyQuota = resolveWeeklyQuotaWindow(quotaSummary, quotaPool);
-    }
+    const [quotaSummary, userStatus] = await Promise.all([
+      getUserQuotaSummary({ force }),
+      getUserStatus({ force }),
+    ]);
+    const weeklyQuota = range === 'weekly_quota'
+      ? resolveWeeklyQuotaWindow(quotaSummary, quotaPool)
+      : null;
+    const prefs = loadPrefs();
+    const quotaOverview = buildQuotaOverview(quotaSummary, userStatus, this.runwayTracker, {
+      billingDay: prefs.billingDay,
+    });
 
     const todayDate = new Date();
     todayDate.setHours(0, 0, 0, 0);
@@ -1149,6 +1158,7 @@ export class ProjectionStore {
       range,
       quotaPool: isWeeklyMode && weeklyQuota ? weeklyQuota.selectedPool : 'all',
       weeklyQuota,
+      quotaOverview,
       selectedDay,
       workspaces: [...workspaceSet].sort(),
       kpi,

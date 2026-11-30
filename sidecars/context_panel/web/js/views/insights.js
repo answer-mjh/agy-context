@@ -55,45 +55,204 @@
     return AGY.i18n.t('rangeAll');
   }
 
-  function renderWeeklyQuotaBar(weeklyQuota, activePool) {
-    const { escHtml, t } = AGY.i18n;
-    if (!weeklyQuota) return '';
-    const pools = Array.isArray(weeklyQuota.pools) ? weeklyQuota.pools : [];
-    const currentPool = activePool || weeklyQuota.selectedPool || 'all';
-    const parts = [];
+  function fmtRunwayDuration(ms) {
+    if (!(ms > 0)) return '1m';
+    const totalMin = Math.max(1, Math.round(ms / 60000));
+    const hours = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (hours > 0) return mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
+    return `${mins}m`;
+  }
 
-    if (pools.length > 0) {
-      parts.push(`
-        <button class="dsh-quota-chip ${currentPool === 'all' ? 'active' : ''}" data-qpool="all">
-          <span>${escHtml(t('weeklyQuotaAllPools'))}</span>
-        </button>
-      `);
-      for (const p of pools) {
-        const pct = p.remainingPct;
-        const dotClass = pct == null ? 'muted' : pct >= 50 ? 'ok' : pct >= 20 ? 'warn' : 'low';
-        const pctText = pct != null ? `${t('weeklyQuotaRemaining')} ${pct}%` : '';
-        const countdown = p.resetAt && p.resetAt > Date.now() ? fmtCountdown(p.resetAt) : '';
-        const resetStamp = p.resetAt ? fmtCycleStamp(p.resetAt) : '';
-        const metaText = countdown
-          ? `${countdown} ${t('weeklyQuotaResetIn')} (${resetStamp})`
-          : (p.remainingFraction === 1 && !p.resetAt ? t('weeklyQuotaUntouched') : '');
-        parts.push(`
-          <button class="dsh-quota-chip ${currentPool === p.pool ? 'active' : ''}" data-qpool="${escHtml(p.pool)}" title="${escHtml(p.resetTime || p.label)}">
-            <span class="dsh-quota-dot ${dotClass}"></span>
-            <span>${escHtml(p.label)}</span>
-            ${pctText ? `<span class="mono">${escHtml(pctText)}</span>` : ''}
-            ${metaText ? `<span class="dsh-quota-meta mono">· ${escHtml(metaText)}</span>` : ''}
-          </button>
-        `);
+  function fmtCredits(val) {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return '';
+    return Number.isInteger(val) ? val.toLocaleString() : val.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+
+  function pickPoolWindowView(pool, windowMode, directionMode) {
+    const mode = windowMode === '5h' || windowMode === '7d' ? windowMode : 'tightest';
+    const dir = directionMode === 'used' ? 'used' : 'remaining';
+    let win = null;
+    let effectiveWindow = mode;
+    let selectedByTightest = false;
+
+    if (mode === '5h') {
+      win = pool.window5h || null;
+      effectiveWindow = '5h';
+    } else if (mode === '7d') {
+      win = pool.window7d || null;
+      effectiveWindow = '7d';
+    } else {
+      const t = pool.tightest || null;
+      if (t && t.effectiveWindow) {
+        win = t;
+        effectiveWindow = t.effectiveWindow;
+        selectedByTightest = Boolean(t.selectedByTightest);
+      } else {
+        win = pool.window5h || pool.window7d || null;
+        effectiveWindow = pool.window5h ? '5h' : pool.window7d ? '7d' : '';
       }
     }
 
-    if (weeklyQuota.source === 'fallback_calendar_week') {
-      parts.push(`<span class="dsh-quota-note">${escHtml(t('weeklyQuotaFallbackHint'))}</span>`);
+    const remPct = win?.remainingPct != null ? win.remainingPct : null;
+    const usedPct = remPct != null ? Math.max(0, 100 - remPct) : null;
+    const displayPct = remPct == null ? null : (dir === 'used' ? usedPct : remPct);
+
+    return {
+      effectiveWindow,
+      selectedByTightest,
+      directionMode: dir,
+      remainingPct: remPct,
+      usedPct,
+      displayPct,
+      remainingFraction: win?.remainingFraction ?? null,
+      resetAt: win?.resetAt ?? null,
+      resetTime: win?.resetTime ?? null,
+      runway: win?.runway ?? null,
+    };
+  }
+
+  function renderRunwayPill(runway, isZh) {
+    const { escHtml, t } = AGY.i18n;
+    const status = runway?.status || 'insufficient_data';
+    const rate = typeof runway?.burnRatePctPerHour === 'number' && Number.isFinite(runway.burnRatePctPerHour)
+      ? runway.burnRatePctPerHour
+      : null;
+    const rateText = rate !== null && rate > 0 ? ` · ${rate.toFixed(1)}%/h` : '';
+    const recTag = runway?.recoveredRecently
+      ? `<span class="dsh-runway-rec">${escHtml(t('quotaRunwayRecovered'))}</span>`
+      : '';
+
+    let cls = 'is-sampling';
+    let label = t('quotaRunwaySampling');
+    let tip = t('quotaRunwaySamplingTip');
+
+    if (status === 'exhausted') {
+      cls = 'is-exhausted';
+      label = `${t('quotaRunwayExhausted')}${rateText}`;
+      tip = t('quotaRunwayTooltipBase');
+    } else if (status === 'at_risk') {
+      cls = 'is-risk';
+      label = `${t('quotaRunwayRisk')} ${fmtRunwayDuration(runway?.estExhaustMs)}${rateText}`;
+      tip = `${t('quotaRunwayTooltipBase')}${rateText}`;
+    } else if (status === 'safe_until_reset') {
+      cls = 'is-safe';
+      label = `${t('quotaRunwaySafe')}${rateText}`;
+      tip = `${t('quotaRunwayTooltipBase')}${rateText}`;
+    } else if (!runway) {
+      return '';
     }
 
-    if (parts.length === 0) return '';
-    return `<div class="dsh-quota-bar">${parts.join('')}</div>`;
+    return `<span class="dsh-runway-pill ${cls}" title="${escHtml(tip)}">${escHtml(label)}${recTag}</span>`;
+  }
+
+  function renderQuotaOverviewStrip(quotaOverview, weeklyQuota, filters, isWeeklyMode, isZh) {
+    const { escHtml, t } = AGY.i18n;
+    const pools = Array.isArray(quotaOverview?.pools) ? quotaOverview.pools : [];
+    const account = quotaOverview?.account || null;
+    const renewal = quotaOverview?.renewal || account?.renewal || null;
+    const hasOverview = pools.length > 0 || Boolean(account);
+    const hasFallbackWeekly = isWeeklyMode && weeklyQuota && weeklyQuota.source === 'fallback_calendar_week';
+
+    if (!hasOverview && !hasFallbackWeekly) return '';
+
+    const windowMode = filters.quotaWindow || 'tightest';
+    const dirMode = filters.quotaDirection || 'remaining';
+    const activePool = filters.quotaPool || weeklyQuota?.selectedPool || 'all';
+
+    const controlsHtml = hasOverview ? `
+      <div class="dsh-quota-head">
+        <div class="dsh-quota-controls">
+          <div class="speed-mode-toggle" role="group">
+            ${['tightest', '5h', '7d'].map(w => `
+              <button class="speed-mode-btn ${windowMode === w ? 'active' : ''}" data-qwin="${w}">${escHtml(t(w === 'tightest' ? 'quotaWindowTightest' : w === '5h' ? 'quotaWindow5h' : 'quotaWindow7d'))}</button>
+            `).join('')}
+          </div>
+          <div class="speed-mode-toggle" role="group">
+            ${['remaining', 'used'].map(d => `
+              <button class="speed-mode-btn ${dirMode === d ? 'active' : ''}" data-qdir="${d}">${escHtml(t(d === 'remaining' ? 'quotaDirRemaining' : 'quotaDirUsed'))}</button>
+            `).join('')}
+          </div>
+          ${isWeeklyMode && pools.length > 0 ? `
+            <button class="dsh-quota-chip dsh-quota-all-btn ${activePool === 'all' ? 'active' : ''}" data-qpool="all">${escHtml(t('weeklyQuotaAllPools'))}</button>
+          ` : ''}
+        </div>
+        <div class="dsh-quota-account">
+          ${account && (account.userTierName || account.planName) ? `
+            <span class="pill mono dsh-acct-pill" title="${escHtml(account.planName || account.userTierName)}">${escHtml(t('quotaPlanLabel'))}: ${escHtml(account.userTierName || account.planName)}</span>
+          ` : ''}
+          ${account && account.totalCredits !== null ? `
+            <span class="pill mono dsh-acct-pill is-credits" title="${escHtml((account.credits || []).map(c => `${isZh ? c.labelZh : c.labelEn}: ${fmtCredits(c.creditAmount)}`).join('\n'))}">✦ ${escHtml(t('quotaCreditsLabel'))}: ${escHtml(fmtCredits(account.totalCredits))}</span>
+          ` : ''}
+          ${renewal ? `
+            <button class="pill mono dsh-acct-pill dsh-acct-btn" id="ins-open-billing-settings" title="${escHtml(t('quotaRenewalTip').replace('{day}', String(renewal.billingDay)) + ` (${renewal.nextRenewalDate})`)}">
+              ${escHtml(renewal.daysUntilRenewal === 0 ? t('quotaRenewalToday') : `${renewal.daysUntilRenewal}${isZh ? '' : ' '}${t('quotaRenewalIn')}`)}
+            </button>
+          ` : (account ? `
+            <button class="pill dsh-acct-pill dsh-acct-btn is-muted" id="ins-open-billing-settings">${escHtml(t('quotaRenewalUnset'))}</button>
+          ` : '')}
+        </div>
+      </div>
+    ` : '';
+
+    const cardsHtml = pools.map(p => {
+      const v = pickPoolWindowView(p, windowMode, dirMode);
+      const remPct = v.remainingPct;
+      const dotClass = remPct == null ? 'muted' : remPct >= 50 ? 'ok' : remPct >= 20 ? 'warn' : 'low';
+      const dirLabel = dirMode === 'used' ? t('quotaDirUsed') : t('quotaDirRemaining');
+      const pctText = v.displayPct != null ? `${dirLabel} ${v.displayPct}%` : '--';
+      const barPct = v.displayPct != null ? Math.max(0, Math.min(100, v.displayPct)) : 0;
+      const barColor = remPct == null ? 'var(--ink-muted)' : remPct >= 50 ? 'var(--good)' : remPct >= 20 ? '#f59e0b' : 'var(--danger)';
+
+      const countdown = v.resetAt && v.resetAt > Date.now() ? fmtCountdown(v.resetAt) : '';
+      const resetStamp = v.resetAt ? fmtCycleStamp(v.resetAt) : '';
+      const resetText = countdown
+        ? `${countdown} ${t('weeklyQuotaResetIn')} (${resetStamp})`
+        : (v.remainingFraction === 1 && !v.resetAt ? t('weeklyQuotaUntouched') : '');
+      const winBadge = v.effectiveWindow
+        ? `<span class="dsh-quota-wtag mono">${escHtml(v.effectiveWindow)}${v.selectedByTightest ? ` · ${escHtml(t('quotaTightestTag'))}` : ''}</span>`
+        : '';
+      const runwayHtml = renderRunwayPill(v.runway, isZh);
+      const isActiveFilter = isWeeklyMode && activePool === p.pool;
+      const clickAttr = isWeeklyMode ? ` data-qpool="${escHtml(p.pool)}"` : '';
+      const tipLines = [
+        p.label,
+        p.window5h ? `5h: ${p.window5h.remainingPct}% ${t('weeklyQuotaRemaining')}${p.window5h.resetAt ? ` (${fmtCycleStamp(p.window5h.resetAt)})` : ''}` : '',
+        p.window7d ? `7d: ${p.window7d.remainingPct}% ${t('weeklyQuotaRemaining')}${p.window7d.resetAt ? ` (${fmtCycleStamp(p.window7d.resetAt)})` : ''}` : '',
+      ].filter(Boolean).join('\n');
+
+      return `
+        <div class="dsh-quota-card ${isWeeklyMode ? 'is-clickable' : ''} ${isActiveFilter ? 'active' : ''}"${clickAttr} title="${escHtml(tipLines)}">
+          <div class="dsh-quota-card-top">
+            <span class="dsh-quota-pool-title">
+              <span class="dsh-quota-dot ${dotClass}"></span>
+              <span>${escHtml(p.label)}</span>
+              ${winBadge}
+            </span>
+            <span class="dsh-quota-pct mono">${escHtml(pctText)}</span>
+          </div>
+          <div class="dsh-quota-bar-track">
+            <div class="dsh-quota-bar-fill" style="width:${barPct}%;background:${barColor}"></div>
+          </div>
+          <div class="dsh-quota-card-bot">
+            <span class="dsh-quota-meta mono">${escHtml(resetText || '—')}</span>
+            ${runwayHtml}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    const fallbackHtml = hasFallbackWeekly
+      ? `<div class="dsh-quota-note">${escHtml(t('weeklyQuotaFallbackHint'))}</div>`
+      : '';
+
+    return `
+      <div class="dsh-quota-strip">
+        ${controlsHtml}
+        ${pools.length > 0 ? `<div class="dsh-quota-pools">${cardsHtml}</div>` : ''}
+        ${fallbackHtml}
+      </div>
+    `;
   }
 
   function buildProjectRankings(sessions) {
@@ -208,7 +367,7 @@
           ].map(r => `<button class="nav-tab ${range === r.key ? 'active' : ''}" data-irange="${r.key}">${escHtml(r.label)}</button>`).join('')}
         </div>
       </div>
-      ${range === 'weekly_quota' && !filters.day ? renderWeeklyQuotaBar(weeklyQuota, quotaPool) : ''}
+      ${!filters.day ? renderQuotaOverviewStrip(data.quotaOverview || null, weeklyQuota, filters, range === 'weekly_quota', isZh) : ''}
 
       <!-- Row 1: 3-Column Bento (2x3 KPIs | 7-Day Usage | Activity Heatmap) -->
       <div class="dsh-ins-top">
@@ -486,6 +645,22 @@
       btn.addEventListener('click', () => {
         callbacks?.onFilterChange?.({ quotaPool: btn.getAttribute('data-qpool') || 'all', day: '' });
       });
+    });
+
+    container.querySelectorAll('[data-qwin]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        callbacks?.onQuotaPrefChange?.({ quotaWindow: btn.getAttribute('data-qwin') || 'tightest' });
+      });
+    });
+
+    container.querySelectorAll('[data-qdir]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        callbacks?.onQuotaPrefChange?.({ quotaDirection: btn.getAttribute('data-qdir') || 'remaining' });
+      });
+    });
+
+    container.querySelector('#ins-open-billing-settings')?.addEventListener('click', () => {
+      callbacks?.onOpenSettings?.();
     });
 
     container.querySelectorAll('[data-hm-metric]').forEach(btn => {

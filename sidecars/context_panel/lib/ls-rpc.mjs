@@ -10,6 +10,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { parseUserQuotaSummary } from './quota.mjs';
+import { parseUserStatus } from './quota-runway.mjs';
 
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -20,6 +21,9 @@ const SERVICE_PATH = '/exa.language_server_pb.LanguageServerService';
 const responseCache = new Map();
 const inFlightMetadata = new Map();
 let quotaCache = null;
+let inFlightQuota = null;
+let userStatusCache = null;
+let inFlightUserStatus = null;
 
 function positiveInt(value, fallback = 0) {
   const n = Number(value);
@@ -80,6 +84,9 @@ export function clearLsCache() {
   responseCache.clear();
   inFlightMetadata.clear();
   quotaCache = null;
+  inFlightQuota = null;
+  userStatusCache = null;
+  inFlightUserStatus = null;
 }
 
 /**
@@ -239,24 +246,82 @@ export async function getUserQuotaSummary(options = {}) {
   if (!options.force && quotaCache && now - quotaCache.at <= ttlMs) {
     return quotaCache.value;
   }
-
-  try {
-    const response = await rpcCall('RetrieveUserQuotaSummary', {
-      metadata: {
-        ideName: 'antigravity',
-        extensionName: 'antigravity',
-      },
-    }, {
-      timeoutMs: options.timeoutMs ?? 8_000,
-      signal: options.signal,
-    });
-    const parsed = parseUserQuotaSummary(response);
-    if (parsed) {
-      quotaCache = { at: now, value: parsed };
-    }
-    return parsed;
-  } catch {
-    if (quotaCache) return quotaCache.value;
-    return null;
+  if (!options.force && inFlightQuota) {
+    return inFlightQuota;
   }
+
+  const promise = (async () => {
+    try {
+      const response = await rpcCall('RetrieveUserQuotaSummary', {
+        metadata: {
+          ideName: 'antigravity',
+          extensionName: 'antigravity',
+        },
+      }, {
+        timeoutMs: options.timeoutMs ?? 8_000,
+        signal: options.signal,
+      });
+      const parsed = parseUserQuotaSummary(response);
+      if (parsed) {
+        quotaCache = { at: Date.now(), value: parsed };
+      }
+      return parsed;
+    } catch {
+      if (quotaCache) return quotaCache.value;
+      return null;
+    } finally {
+      if (inFlightQuota === promise) {
+        inFlightQuota = null;
+      }
+    }
+  })();
+
+  inFlightQuota = promise;
+  return promise;
+}
+
+/**
+ * Fetch plan tier and AI credits balance from `GetUserStatus`.
+ * Caches result for 30s and degrades gracefully to null when unavailable.
+ */
+export async function getUserStatus(options = {}) {
+  if (!getLsConnection()) return null;
+
+  const ttlMs = positiveInt(options.ttlMs, QUOTA_CACHE_TTL_MS);
+  const now = Date.now();
+  if (!options.force && userStatusCache && now - userStatusCache.at <= ttlMs) {
+    return userStatusCache.value;
+  }
+  if (!options.force && inFlightUserStatus) {
+    return inFlightUserStatus;
+  }
+
+  const promise = (async () => {
+    try {
+      const response = await rpcCall('GetUserStatus', {
+        metadata: {
+          ideName: 'antigravity',
+          extensionName: 'antigravity',
+        },
+      }, {
+        timeoutMs: options.timeoutMs ?? 8_000,
+        signal: options.signal,
+      });
+      const parsed = parseUserStatus(response);
+      if (parsed) {
+        userStatusCache = { at: Date.now(), value: parsed };
+      }
+      return parsed;
+    } catch {
+      if (userStatusCache) return userStatusCache.value;
+      return null;
+    } finally {
+      if (inFlightUserStatus === promise) {
+        inFlightUserStatus = null;
+      }
+    }
+  })();
+
+  inFlightUserStatus = promise;
+  return promise;
 }
