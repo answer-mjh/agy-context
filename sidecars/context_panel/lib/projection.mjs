@@ -19,7 +19,7 @@ import {
   parseOfficialContext,
 } from './official-context.mjs';
 
-const CACHE_VERSION = 13;
+const CACHE_VERSION = 14;
 const SLICE_MS = 5 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -31,6 +31,21 @@ function resolveQuotaPool(modelId) {
 function getCachePath() {
   const live = Boolean(process.env.ANTIGRAVITY_LS_ADDRESS && process.env.ANTIGRAVITY_CSRF_TOKEN);
   return join(resolveDataDir(), `projection-cache-v${CACHE_VERSION}-${live ? 'live' : 'local'}.json`);
+}
+
+function resolveRootConversationId(conv, convsMap) {
+  let currId = String(conv?.parentConversationId || '').trim();
+  if (!currId) return '';
+  const visited = new Set([conv.id]);
+  while (currId && !visited.has(currId)) {
+    visited.add(currId);
+    const parent = convsMap?.[currId];
+    if (!parent) return currId;
+    const nextParent = String(parent.parentConversationId || '').trim();
+    if (!nextParent) return parent.id || currId;
+    currId = nextParent;
+  }
+  return currId;
 }
 
 /**
@@ -554,6 +569,11 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
   const effectiveTtftMs = ttftSamples > 0 ? totalTtftMs : (officialTotals?.ttftMs || 0);
   const effectiveTtftSamples = ttftSamples > 0 ? ttftSamples : (officialTotals?.ttftSamples || 0);
 
+  const parentConversationId = String(meta?.parentConversationId || '').trim();
+  const nestingDepth = Math.max(0, Number(meta?.nestingDepth) || 0);
+  const agentName = String(meta?.agentName || '').trim();
+  const isSubagent = Boolean(parentConversationId) || nestingDepth > 0;
+
   return {
     id: convId,
     mtimeMs: parsed.mtimeMs,
@@ -562,6 +582,10 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
     workspaceName: meta?.workspaceName || 'Workspace',
     workspacePath: meta?.workspacePath || '',
     status: meta?.status || '',
+    isSubagent,
+    agentName,
+    parentConversationId,
+    nestingDepth,
     firstMs,
     lastMs: updatedMs,
     stepCount: parsed.steps.length,
@@ -709,7 +733,10 @@ export class ProjectionStore {
         meta &&
         (cached.title !== (meta.title || cached.title) ||
           cached.workspaceName !== (meta.workspaceName || cached.workspaceName) ||
-          cached.status !== (meta.status || ''));
+          cached.status !== (meta.status || '') ||
+          (cached.parentConversationId || '') !== (meta.parentConversationId || '') ||
+          (cached.nestingDepth || 0) !== (Number(meta.nestingDepth) || 0) ||
+          (cached.agentName || '') !== (meta.agentName || ''));
 
       if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size && !metaChanged) {
         continue;
@@ -895,6 +922,8 @@ export class ProjectionStore {
       return total;
     };
 
+    const rootConvsCount = allConvs.filter(c => !(c.isSubagent || c.parentConversationId || (c.nestingDepth || 0) > 0)).length;
+
     // Aggregate KPI, rankings, composition, charts, and filtered session cards
     const kpi = {
       billableTokens: 0,
@@ -905,6 +934,9 @@ export class ProjectionStore {
       cost: 0,
       cacheHitRate: 0,
       sessionsCount: 0,
+      subagentsCount: 0,
+      subagentBillableTokens: 0,
+      subagentCost: 0,
       turnsCount: 0,
       requestsCount: 0,
       toolCallsCount: 0,
@@ -923,6 +955,7 @@ export class ProjectionStore {
       ttftSamples: 0,
     };
 
+    const projectAgg = new Map();
     const skillAgg = new Map();
     const toolAgg = new Map();
     const cmdAgg = new Map();
@@ -940,11 +973,13 @@ export class ProjectionStore {
     };
 
     const matchingSessions = [];
+    const subagentRollupByRoot = new Map();
     let kpiCacheEligibleInput = 0;
     let kpiCacheEligibleRead = 0;
 
     for (const c of allConvs) {
       if (workspaceFilter && c.workspaceName !== workspaceFilter) continue;
+      const isSub = Boolean(c.isSubagent || c.parentConversationId || (c.nestingDepth || 0) > 0);
 
       // Contribute to 7-day chart & 56-day heatmap regardless of selectedDay
       for (const [dk, dObj] of Object.entries(c.daily || {})) {
@@ -959,7 +994,7 @@ export class ProjectionStore {
           hm.tokens += dObj.billableTokens || 0;
           hm.cost += dObj.cost || 0;
           hm.requests += dObj.requests || 0;
-          if ((dObj.billableTokens || 0) > 0 || (dObj.requests || 0) > 0) {
+          if (!isSub && ((dObj.billableTokens || 0) > 0 || (dObj.requests || 0) > 0)) {
             hm.sessions++;
           }
         }
@@ -1069,7 +1104,7 @@ export class ProjectionStore {
         if (!hay.includes(searchQ)) continue;
       }
 
-      // Accumulate KPIs
+      // Accumulate KPIs (include all real root + subagent usage; count only root user sessions)
       kpi.billableTokens += rangeBillable;
       kpi.inputTokens += rangeInput;
       kpi.cacheReadTokens += rangeCache;
@@ -1078,10 +1113,15 @@ export class ProjectionStore {
       kpiCacheEligibleInput += rangeCacheEligIn;
       kpiCacheEligibleRead += rangeCacheEligRead;
       kpi.cost += rangeCost;
-      kpi.sessionsCount++;
-      kpi.turnsCount += rangeTurns;
       kpi.requestsCount += rangeRequests;
       kpi.toolCallsCount += rangeToolCalls;
+
+      const projName = c.workspaceName || 'Workspace';
+      const prevProj = projectAgg.get(projName) || { name: projName, count: 0, tokens: 0, lastUsedMs: 0 };
+      prevProj.tokens += rangeBillable;
+      prevProj.lastUsedMs = Math.max(prevProj.lastUsedMs, c.lastMs || 0);
+      if (!isSub) prevProj.count += 1;
+      projectAgg.set(projName, prevProj);
 
       // Scale billable composition & timing buckets to range ratio
       const ratio = c.totalBillableTokens > 0
@@ -1100,6 +1140,30 @@ export class ProjectionStore {
       for (const k of Object.keys(compAgg)) {
         compAgg[k] += Math.round((c.billableBuckets?.[k] || 0) * ratio);
       }
+
+      if (isSub) {
+        kpi.subagentsCount += 1;
+        kpi.subagentBillableTokens += rangeBillable;
+        kpi.subagentCost += rangeCost;
+        const rootId = resolveRootConversationId(c, convsMap);
+        if (rootId) {
+          const prevRollup = subagentRollupByRoot.get(rootId) || {
+            count: 0,
+            billableTokens: 0,
+            cost: 0,
+            requestsCount: 0,
+          };
+          prevRollup.count += 1;
+          prevRollup.billableTokens += rangeBillable;
+          prevRollup.cost += rangeCost;
+          prevRollup.requestsCount += rangeRequests;
+          subagentRollupByRoot.set(rootId, prevRollup);
+        }
+        continue;
+      }
+
+      kpi.sessionsCount++;
+      kpi.turnsCount += rangeTurns;
 
       matchingSessions.push({
         id: c.id,
@@ -1130,18 +1194,29 @@ export class ProjectionStore {
       });
     }
 
+    for (const s of matchingSessions) {
+      const rollup = subagentRollupByRoot.get(s.id);
+      s.subagentsCount = rollup ? rollup.count : 0;
+      s.subagentBillableTokens = rollup ? rollup.billableTokens : 0;
+      s.subagentCost = rollup ? rollup.cost : 0;
+      s.subagentRequestsCount = rollup ? rollup.requestsCount : 0;
+      s.familyBillableTokens = (s.billableTokens || 0) + s.subagentBillableTokens;
+      s.familyCost = (s.cost || 0) + s.subagentCost;
+    }
+
     const totalPromptKpi = kpiCacheEligibleInput + kpiCacheEligibleRead;
     kpi.cacheHitRate = totalPromptKpi > 0 ? kpiCacheEligibleRead / totalPromptKpi : 0;
 
     matchingSessions.sort((a, b) => {
-      if (sortBy === 'tokens') return b.billableTokens - a.billableTokens;
+      if (sortBy === 'tokens') return (b.familyBillableTokens ?? b.billableTokens) - (a.familyBillableTokens ?? a.billableTokens);
       if (sortBy === 'context') return b.latestPromptTokens - a.latestPromptTokens;
-      if (sortBy === 'cost') return b.cost - a.cost;
+      if (sortBy === 'cost') return (b.familyCost ?? b.cost) - (a.familyCost ?? a.cost);
       return (b.lastMs || 0) - (a.lastMs || 0);
     });
 
     const sortRank = (m) =>
       [...m.values()].sort((a, b) => b.count - a.count || b.lastUsedMs - a.lastUsedMs).slice(0, 20);
+    const sortedProjects = [...projectAgg.values()].sort((a, b) => b.tokens - a.tokens || b.count - a.count);
 
     const endToEndTokensPerSec = timingAgg.modelMs > 0
       ? Math.round((kpi.outputTokens / (timingAgg.modelMs / 1000)) * 10) / 10
@@ -1172,13 +1247,15 @@ export class ProjectionStore {
       chart7Days,
       heatmap56,
       rankings: {
+        projects: sortedProjects,
         skills: sortRank(skillAgg),
         tools: sortRank(toolAgg),
         commands: sortRank(cmdAgg),
       },
       composition: compAgg,
       sessions: matchingSessions,
-      totalSessionsAll: allConvs.length,
+      totalSessionsAll: rootConvsCount,
+      totalSubagentsAll: Math.max(0, allConvs.length - rootConvsCount),
     };
   }
 }

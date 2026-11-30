@@ -261,7 +261,7 @@
       const name = s.workspaceName || 'Workspace';
       const prev = map.get(name) || { name, count: 0, tokens: 0, lastUsedMs: 0 };
       prev.count += 1;
-      prev.tokens += s.billableTokens || 0;
+      prev.tokens += (s.billableTokens || 0) + (s.subagentBillableTokens || 0);
       prev.lastUsedMs = Math.max(prev.lastUsedMs, s.lastMs || 0);
       map.set(name, prev);
     }
@@ -497,7 +497,10 @@
     );
     const isZh = getLang() === 'zh';
 
-    const projects = buildProjectRankings(data.sessions).map(p => Object.assign({}, p, { _barVal: p.tokens || p.count }));
+    const rawProjects = Array.isArray(data.rankings?.projects) && data.rankings.projects.length > 0
+      ? data.rankings.projects
+      : buildProjectRankings(data.sessions);
+    const projects = rawProjects.map(p => Object.assign({}, p, { _barVal: p.tokens || p.count }));
     const skills = data.rankings?.skills || [];
     const tools = data.rankings?.tools || [];
     const cmds = data.rankings?.commands || [];
@@ -547,12 +550,12 @@
           <div class="dsh-kpi-card">
             <div class="dsh-kpi-label">${escHtml(t('kpiAllSessions'))}</div>
             <div class="dsh-kpi-val">${kpi.sessionsCount || 0}</div>
-            <div class="dsh-kpi-sub">${escHtml(t('dshSubTotal'))} ${data.totalSessionsAll || 0}</div>
+            <div class="dsh-kpi-sub">${escHtml(t('dshSubTotal'))} ${data.totalSessionsAll || 0}${kpi.subagentsCount > 0 ? ` · +${kpi.subagentsCount} ${escHtml(t('dshSubAgents'))}` : ''}</div>
           </div>
-          <div class="dsh-kpi-card">
+          <div class="dsh-kpi-card"${kpi.subagentBillableTokens > 0 ? ` title="${escHtml(t('dshSubAgentRollupTip').replace('{count}', String(kpi.subagentsCount || 0)).replace('{tokens}', fmtTokens(kpi.subagentBillableTokens)).replace('{cost}', fmtCost(kpi.subagentCost || 0)).replace('{totalTokens}', fmtTokens(kpi.billableTokens || 0)).replace('{totalCost}', fmtCost(kpi.cost || 0)))}"` : ''}>
             <div class="dsh-kpi-label">${escHtml(t('kpiBillable'))}</div>
             <div class="dsh-kpi-val">${escHtml(fmtTokens(kpi.billableTokens))}</div>
-            <div class="dsh-kpi-sub">${escHtml(t('dshSubTurns'))} ${kpi.turnsCount || 0}</div>
+            <div class="dsh-kpi-sub">${escHtml(t('dshSubTurns'))} ${kpi.turnsCount || 0}${kpi.subagentsCount > 0 ? ` · +${escHtml(fmtTokens(kpi.subagentBillableTokens))} ${escHtml(t('dshSubAgents'))}` : ''}</div>
           </div>
           <div class="dsh-kpi-card">
             <div class="dsh-kpi-label">${escHtml(t('kpiCost'))}</div>
@@ -705,7 +708,25 @@
         ${(data.sessions || []).length === 0
           ? `<div class="empty-state">${escHtml(t('noSessions'))}</div>`
           : `<div class="grid-sessions">
-              ${data.sessions.map(s => `
+              ${data.sessions.map(s => {
+                const hasSubs = (s.subagentsCount || 0) > 0;
+                const displayTokens = hasSubs
+                  ? (s.familyBillableTokens ?? ((s.billableTokens || 0) + (s.subagentBillableTokens || 0)))
+                  : (s.billableTokens || 0);
+                const displayCost = hasSubs
+                  ? (s.familyCost ?? ((s.cost || 0) + (s.subagentCost || 0)))
+                  : (s.cost || 0);
+                const familyTip = hasSubs
+                  ? t('dshSubAgentSessionTip')
+                    .replace('{selfTokens}', fmtTokens(s.billableTokens || 0))
+                    .replace('{selfCost}', fmtCost(s.cost || 0))
+                    .replace('{count}', String(s.subagentsCount))
+                    .replace('{tokens}', fmtTokens(s.subagentBillableTokens || 0))
+                    .replace('{cost}', fmtCost(s.subagentCost || 0))
+                    .replace('{totalTokens}', fmtTokens(displayTokens))
+                    .replace('{totalCost}', fmtCost(displayCost))
+                  : '';
+                return `
                 <div class="session-card" data-open-session="${escHtml(s.id)}">
                   <div class="session-card-title" title="${escHtml(s.title)}">${escHtml(s.title)}</div>
                   <div class="session-card-meta">
@@ -713,12 +734,13 @@
                     <span class="mono">${escHtml(fmtRelativeTime(s.lastMs))}</span>
                   </div>
                   ${AGY.charts.renderCompositionBarHtml(s.latestComposition, { mini: true })}
-                  <div class="session-card-meta mono">
-                    <span>${escHtml(fmtTokens(s.billableTokens))} tok</span>
+                  <div class="session-card-meta mono"${familyTip ? ` title="${escHtml(familyTip)}"` : ''}>
+                    <span>${escHtml(fmtTokens(displayTokens))} tok</span>
                     <span>${escHtml(fmtPct(s.cacheHitRate, 0))} cache</span>
-                    <span style="color:var(--good)">${escHtml(fmtCost(s.cost))}</span>
+                    <span style="color:var(--good)">${escHtml(fmtCost(displayCost))}</span>
                     <span>${s.turnsCount}T</span>
                   </div>
+                  ${hasSubs ? `<div class="session-card-subline mono" title="${escHtml(familyTip)}">${escHtml(t('dshSubAgentSelf'))} ${escHtml(fmtTokens(s.billableTokens || 0))} + ${s.subagentsCount} ${escHtml(t('dshSubAgents'))} ${escHtml(fmtTokens(s.subagentBillableTokens || 0))}</div>` : ''}
                   <div class="session-card-meta">
                     <span class="card-subtitle mono">${escHtml(s.latestModelLabel)}</span>
                     ${(() => {
@@ -745,7 +767,8 @@
                     })()}
                   </div>
                 </div>
-              `).join('')}
+              `;
+              }).join('')}
             </div>`
         }
       </div>

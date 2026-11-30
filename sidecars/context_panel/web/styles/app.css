@@ -3119,3 +3119,17 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   font-size: 10px;
   opacity: 0.9;
 }
+
+.dsh-subagent-pill {
+  font-size: 10px;
+  padding: 1px 6px;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: var(--accent-soft);
+}
+
+.session-card-subline {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  line-height: 1.35;
+}

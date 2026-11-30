@@ -132,14 +132,15 @@ export function createRouter({ version = '0.1.6', pluginRoot } = {}) {
 
   async function handleHealth() {
     const sessions = await projectionStore.listSessions();
+    const rootSessions = sessions.filter(s => !(s.isSubagent || s.parentConversationId || (s.nestingDepth || 0) > 0));
     return {
       status: 200,
       body: {
         ok: true,
         name: 'agy-context',
         version,
-        sessionsCount: sessions.length,
-        latestSessionId: sessions[0]?.id || null,
+        sessionsCount: rootSessions.length,
+        latestSessionId: rootSessions[0]?.id || sessions[0]?.id || null,
         timestamp: Date.now(),
       },
     };
@@ -157,7 +158,7 @@ export function createRouter({ version = '0.1.6', pluginRoot } = {}) {
     }
     const rev = computeEtag({
       kpi: data.kpi,
-      sessions: data.sessions.map(s => [s.id, s.lastMs, s.billableTokens]),
+      sessions: data.sessions.map(s => [s.id, s.lastMs, s.billableTokens, s.subagentBillableTokens || 0]),
       range: data.range,
       quotaPool: data.quotaPool || 'all',
       weeklyQuotaReset: data.weeklyQuota?.resetAt || data.weeklyQuota?.cycleEndMs || 0,
@@ -186,26 +187,28 @@ export function createRouter({ version = '0.1.6', pluginRoot } = {}) {
     };
   }
 
-  function mapSessionOptions(sessions) {
-    return (sessions || []).map(s => ({
-      id: s.id,
-      title: s.title,
-      workspaceName: s.workspaceName,
-      lastMs: s.lastMs,
-      latestModelLabel: s.latestModelLabel,
-      windowUsagePct: s.windowUsagePct,
-      billableTokens: s.totalBillableTokens,
-    }));
+  function mapSessionOptions(sessions, currentConvId = '') {
+    return (sessions || [])
+      .filter(s => !(s.isSubagent || s.parentConversationId || (s.nestingDepth || 0) > 0) || (currentConvId && s.id === currentConvId))
+      .map(s => ({
+        id: s.id,
+        title: s.title,
+        workspaceName: s.workspaceName,
+        lastMs: s.lastMs,
+        latestModelLabel: s.latestModelLabel,
+        windowUsagePct: s.windowUsagePct,
+        billableTokens: s.totalBillableTokens,
+      }));
   }
 
   async function handleSession(rawQuery) {
     const q = normalizeQuery(rawQuery);
     const force = q.force === '1' || q.force === 'true';
+    const convId = (q.id || '').trim();
     const sessions = force
       ? (await projectionStore.refresh(true), await projectionStore.listSessions())
       : await projectionStore.listSessionsFast();
-    const sessionOptions = q.omitSessions === '1' ? [] : mapSessionOptions(sessions);
-    const convId = (q.id || '').trim();
+    const sessionOptions = q.omitSessions === '1' ? [] : mapSessionOptions(sessions, convId);
     if (!convId) {
       return {
         status: 200,
@@ -271,8 +274,8 @@ export function createRouter({ version = '0.1.6', pluginRoot } = {}) {
       await projectionStore.refresh(true);
     }
     const sessions = await projectionStore.listSessions();
-    const sessionOptions = mapSessionOptions(sessions);
     const convId = (q.id || '').trim();
+    const sessionOptions = mapSessionOptions(sessions, convId);
     if (!convId) {
       return {
         status: 200,

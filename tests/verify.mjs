@@ -3,6 +3,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { deflateRawSync } from 'node:zlib';
 import { clearLsCache, getGeneratorMetadata, getUserQuotaSummary, getUserStatus } from '../sidecars/context_panel/lib/ls-rpc.mjs';
 import { ProjectionStore } from '../sidecars/context_panel/lib/projection.mjs';
@@ -898,9 +899,11 @@ async function run() {
     assert.equal(missingIdSess.reason, 'no_transcript_yet');
     assert.equal(missingIdSess.session, null);
 
-    // Insights KPI must equal the sum of matching sessions' billable tokens
+    // Insights KPI must equal the sum of matching root sessions + subagent billable tokens
     const insightsSum = insights.sessions.reduce((acc, item) => acc + (item.billableTokens || 0), 0);
-    assert.equal(insights.kpi.billableTokens, insightsSum, 'insights kpi.billableTokens should equal sum of matching sessions');
+    assert.equal(insights.kpi.billableTokens, insightsSum + (insights.kpi.subagentBillableTokens || 0), 'insights kpi.billableTokens should equal root sessions + subagents');
+    const projSum = (insights.rankings?.projects || []).reduce((acc, p) => acc + (p.tokens || 0), 0);
+    assert.equal(projSum, insights.kpi.billableTokens, 'rankings.projects tokens should equal kpi.billableTokens');
     console.log('[verify] Strict isolation & Insights aggregation OK');
 
     // 3c. Weekly quota Insights endpoints
@@ -910,14 +913,14 @@ async function run() {
     assert.equal(weeklyAll.range, 'weekly_quota');
     assert.ok(weeklyAll.weeklyQuota && weeklyAll.weeklyQuota.cycleStartMs < weeklyAll.weeklyQuota.cycleEndMs);
     const weeklyAllSum = weeklyAll.sessions.reduce((acc, item) => acc + (item.billableTokens || 0), 0);
-    assert.equal(weeklyAll.kpi.billableTokens, weeklyAllSum, 'weekly_quota kpi.billableTokens should equal sum of matching sessions');
+    assert.equal(weeklyAll.kpi.billableTokens, weeklyAllSum + (weeklyAll.kpi.subagentBillableTokens || 0), 'weekly_quota kpi.billableTokens should equal root sessions + subagents');
 
     const weeklyGeminiRes = await fetch(`${server.url}/api/insights?range=weekly_quota&quotaPool=gemini`);
     assert.equal(weeklyGeminiRes.status, 200);
     const weeklyGemini = await weeklyGeminiRes.json();
     assert.equal(weeklyGemini.quotaPool, 'gemini');
     const weeklyGeminiSum = weeklyGemini.sessions.reduce((acc, item) => acc + (item.billableTokens || 0), 0);
-    assert.equal(weeklyGemini.kpi.billableTokens, weeklyGeminiSum, 'weekly_quota gemini kpi.billableTokens should equal sum of matching sessions');
+    assert.equal(weeklyGemini.kpi.billableTokens, weeklyGeminiSum + (weeklyGemini.kpi.subagentBillableTokens || 0), 'weekly_quota gemini kpi.billableTokens should equal root sessions + subagents');
     console.log(
       `[verify] Weekly quota API OK: source=${weeklyAll.weeklyQuota.source}, ` +
       `allSessions=${weeklyAll.sessions.length}, geminiSessions=${weeklyGemini.sessions.length}`
@@ -1233,6 +1236,104 @@ async function run() {
     assert.deepEqual(fastList.map(x => x.id), ['b', 'a']);
     await new Promise(r => setTimeout(r, 50));
     console.log('[verify] ls-rpc inFlight & ProjectionStore dedup/listSessionsFast OK');
+
+    // 7. Regression: Insights filters subagents (depth 1 & 2) from session list while preserving 100% usage & root rollup
+    const subRootDir = mkdtempSync(join(tmpdir(), 'agy-subagent-ins-'));
+    const prevAgyDir = process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+    const prevDataDirSub = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+    try {
+      const agyDir = join(subRootDir, 'agy');
+      const brainDir = join(agyDir, 'brain');
+      const dataDirSub = join(subRootDir, 'data');
+      mkdirSync(brainDir, { recursive: true });
+      mkdirSync(dataDirSub, { recursive: true });
+
+      const rootId = '11111111-0000-4000-8000-000000000001';
+      const root2Id = '44444444-0000-4000-8000-000000000004';
+      const subL1Id = '22222222-0000-4000-8000-000000000002';
+      const subL2Id = '33333333-0000-4000-8000-000000000003';
+      const nowIso = new Date().toISOString();
+
+      const db = new DatabaseSync(join(agyDir, 'conversation_summaries.db'));
+      db.exec(`
+        CREATE TABLE conversation_summaries (
+          conversation_id TEXT PRIMARY KEY,
+          title TEXT,
+          preview TEXT,
+          step_count INTEGER,
+          last_modified_time TEXT,
+          workspace_uris TEXT,
+          status TEXT,
+          project_id TEXT,
+          agent_name TEXT,
+          parent_conversation_id TEXT,
+          nesting_depth INTEGER,
+          last_user_input_time TEXT
+        );
+      `);
+      const ins = db.prepare(`
+        INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      ins.run(rootId, 'Root Task', '', 2, nowIso, 'file:///ws/app', 'CASCADE_RUN_STATUS_IDLE', 'app', '', '', 0, nowIso);
+      ins.run(root2Id, 'Standalone Large Root', '', 2, nowIso, 'file:///ws/app', 'CASCADE_RUN_STATUS_IDLE', 'app', '', '', 0, nowIso);
+      ins.run(subL1Id, '', '', 2, nowIso, 'file:///ws/app', 'CASCADE_RUN_STATUS_IDLE', 'app', 'DeepInvestigator', rootId, 1, nowIso);
+      ins.run(subL2Id, '', '', 2, nowIso, 'file:///ws/app', 'CASCADE_RUN_STATUS_IDLE', 'app', 'DeepWorkerL2', subL1Id, 2, nowIso);
+      db.close();
+
+      const writeMini = (cid, inTok, crTok, outTok) => {
+        const logDir = join(brainDir, cid, '.system_generated', 'logs');
+        mkdirSync(logDir, { recursive: true });
+        writeFileSync(
+          join(logDir, 'transcript.jsonl'),
+          [
+            JSON.stringify({ step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: nowIso, content: 'task' }),
+            JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: nowIso, model: 'gemini-4-neon-high', input_tokens: inTok, cache_read_tokens: crTok, output_tokens: outTok, content: 'ok', tool_calls: [] }),
+          ].join('\n') + '\n',
+          'utf8'
+        );
+      };
+      writeMini(rootId, 1000, 9000, 500);     // 10,500 own billable; family = 63,000
+      writeMini(root2Id, 4000, 34000, 2000);  // 40,000 own & family billable (larger own than root-1, smaller family)
+      writeMini(subL1Id, 2000, 18000, 1000);  // 21,000 billable
+      writeMini(subL2Id, 3000, 27000, 1500);  // 31,500 billable
+
+      process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = agyDir;
+      process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = dataDirSub;
+
+      const isoStore = new ProjectionStore();
+      const allList = await isoStore.listSessions();
+      assert.equal(allList.length, 4, 'listSessions must retain all 4 conversations for Fleet');
+      assert.equal(allList.filter(s => s.isSubagent).length, 2);
+
+      const insData = await isoStore.getInsights({ range: 'all', sort: 'tokens', force: true });
+      assert.equal(insData.sessions.length, 2, 'Insights session list must contain only 2 root sessions');
+      assert.equal(insData.sessions[0].id, rootId, 'sort=tokens must rank by familyBillableTokens (63k > 40k)');
+      assert.equal(insData.sessions[1].id, root2Id);
+      assert.equal(insData.kpi.sessionsCount, 2);
+      assert.equal(insData.totalSessionsAll, 2);
+      assert.equal(insData.kpi.subagentsCount, 2);
+      assert.equal(insData.kpi.billableTokens, 10500 + 40000 + 21000 + 31500, 'KPI billableTokens must retain 100% of subagent usage');
+      assert.equal(insData.kpi.subagentBillableTokens, 21000 + 31500);
+      assert.equal(insData.sessions[0].billableTokens, 10500, 'root card own billableTokens preserved for single-session reconciliation');
+      assert.equal(insData.sessions[0].familyBillableTokens, 63000);
+      assert.equal(insData.sessions[0].subagentsCount, 2);
+      assert.equal(insData.sessions[0].subagentBillableTokens, 21000 + 31500);
+      assert.ok(Math.abs(insData.sessions[0].familyCost - (insData.sessions[0].cost + insData.sessions[0].subagentCost)) < 1e-9);
+      const insCostSorted = await isoStore.getInsights({ range: 'all', sort: 'cost' });
+      assert.equal(insCostSorted.sessions[0].id, rootId, 'sort=cost must rank by familyCost');
+      assert.equal(insData.rankings.projects[0].count, 2);
+      assert.equal(insData.rankings.projects[0].tokens, 10500 + 40000 + 21000 + 31500);
+      const todayCell = insData.heatmap56[insData.heatmap56.length - 1];
+      assert.equal(todayCell.sessions, 2, 'heatmap sessions mode must count only root conversations');
+      assert.equal(todayCell.tokens, 10500 + 40000 + 21000 + 31500);
+      console.log('[verify] Subagent Insights filtering + 2-level rollup + family sort + zero token loss OK');
+    } finally {
+      if (prevAgyDir === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+      else process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = prevAgyDir;
+      if (prevDataDirSub === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevDataDirSub;
+      rmSync(subRootDir, { recursive: true, force: true });
+    }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');
   } finally {
