@@ -28,7 +28,7 @@ Full-width `Context Insights` page (sidebar) and the same tab in the aux pane.
 The right-hand aux pane, scoped to the current conversation.
 
 - **Session isolation & instant switching**: reads the host-injected `conversationId`, polls every 3s with `rev` short-circuiting (skipping payloads & DOM rebuilds when unchanged), and switches top-level tabs instantaneously from memory cache with background revalidation
-- **Stats**: Context (turns / steps / tools / commands / billing), Token (billable total, category split, official cache hit; tool definitions listed separately), Timing (official streaming decode tok/s for latest request + weighted average + TTFT tooltip, model wait / tool execution / overhead)
+- **Stats**: Context (unified 8-tile telemetry strip: 3 hero KPI tiles for Cache Hit Rate + 5m TTL badge & bar, Output Speed + Decode/E2E inline toggle & sparkline, Context Usage + observation source badge & bar, plus 5 icon-badged activity tiles for turns / steps / skills / user inputs / context event pills with quick-jump links, alongside I/O, tools, commands & billing), Token (billable total, category split, official cache hit; tool definitions listed separately), Timing (official streaming decode tok/s for latest request + weighted average + TTFT tooltip, model wait / tool execution / overhead)
 - **Model & Orchestrator Usage**: localized model/effort labels, top route pill (`Planner → Executor`), and collapsible **Orchestrator vs Executor** (or per-model **Model Usage**) card with cold-switch & compaction cost tracking
 - **Current context**: official language-service snapshot with dual baselines (effective 512k vs native 1M), composition bar, immediate post-`/compact` reset, and per-category breakdown
 - **Timeline**: Step/Turn × Total/Delta/Overview, event markers (compaction, skill, model switch, error, slowest, largest growth), hover sync, step brief
@@ -152,6 +152,8 @@ Reference: [dsh-context](https://github.com/bowenliang123/dsh-context) 0.87. See
 - **Checkpoints**: `CHECKPOINT` steps reset the cumulative context and are recorded as compaction events
 
 ## Development
+
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the full developer guide (Chinese).
 
 ```bash
 node sidecars/context_panel/main.mjs --standalone-port 17846   # standalone (no LS snapshot)
