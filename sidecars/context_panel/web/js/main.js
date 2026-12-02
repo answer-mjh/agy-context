@@ -970,6 +970,17 @@
           document.getElementById('ctx-browser-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (target === 'events') {
           document.getElementById('ctx-events-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (target === 'current-context') {
+          document.getElementById('ctx-current-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (target === 'token-stats') {
+          (document.getElementById('ctx-token-donut')?.closest('.card') || document.getElementById('ctx-token-donut'))
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (target === 'calls') {
+          if (appState.calls.collapsed) {
+            appState.calls.collapsed = false;
+            renderCallsSection(document.getElementById('ctx-calls-host'));
+          }
+          document.getElementById('ctx-calls-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (target === 'commands') {
           document.getElementById('ctx-commands-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (target === 'fleet') {

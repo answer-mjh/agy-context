@@ -1,6 +1,98 @@
 (function (global) {
   const AGY = (global.AGY_CTX = global.AGY_CTX || {});
 
+  function resolveCurrentContextMetrics(session, t) {
+    const { meta, currentContext } = session;
+    const obs = session.observation || null;
+    const comp = currentContext?.composition || {};
+    const usedTokens = obs ? obs.usedTokens : (currentContext?.usedTokens ?? comp.total ?? 0);
+    const usagePct = obs ? Number(obs.usagePct || 0) : Number(currentContext?.usagePct || 0);
+    const nativeUsagePct = obs ? Number(obs.nativeUsagePct || 0) : Number(currentContext?.nativeUsagePct || 0);
+    const effectiveWindow = obs?.compactionLimit || currentContext?.contextWindow || 0;
+    const nativeWindow = obs?.nativeLimit || Number(currentContext?.nativeContextWindow || meta.contextWindow || 0);
+    const fallbackSource = String(meta.contextSource || '').startsWith('official') ? 'measured' : 'estimated';
+    const tokenSource = obs?.tokenSource || currentContext?.tokenSource || fallbackSource;
+    const tokenSourceReason = obs?.tokenSourceReason || currentContext?.tokenSourceReason || '';
+    const sourceMeta = resolveObservationMeta(t, tokenSource, tokenSourceReason);
+    const isUnavailable = tokenSource === 'unavailable';
+    const tone = isUnavailable
+      ? 'muted'
+      : usagePct >= 80
+        ? 'danger'
+        : usagePct >= 60
+          ? 'warn'
+          : 'accent';
+    const pctColor = isUnavailable
+      ? 'var(--ink-muted)'
+      : usagePct >= 80
+        ? 'var(--danger)'
+        : usagePct >= 60
+          ? 'var(--warn)'
+          : 'var(--ink)';
+    const barColor = isUnavailable
+      ? 'var(--ink-muted)'
+      : usagePct >= 80
+        ? 'var(--danger)'
+        : usagePct >= 60
+          ? 'var(--warn)'
+          : 'var(--accent)';
+    return {
+      comp,
+      usedTokens,
+      usagePct,
+      nativeUsagePct,
+      effectiveWindow,
+      nativeWindow,
+      tokenSource,
+      tokenSourceReason,
+      sourceMeta,
+      isUnavailable,
+      tone,
+      pctColor,
+      barColor,
+    };
+  }
+
+  function renderSpeedSparklineHtml(steps, speedMode) {
+    const raw = Array.isArray(steps) ? steps : [];
+    const vals = [];
+    for (let i = 0; i < raw.length; i++) {
+      const s = raw[i];
+      if (!s) continue;
+      const v = speedMode === 'e2e'
+        ? Number(s.e2eTokensPerSec || 0)
+        : Number(s.displayTokensPerSec ?? s.tokensPerSec ?? 0);
+      if (Number.isFinite(v) && v > 0) vals.push(v);
+    }
+    const pts = vals.slice(-12);
+    if (pts.length < 2) {
+      return `
+        <svg class="dsh-tile-spark" viewBox="0 0 120 14" preserveAspectRatio="none" aria-hidden="true">
+          <line x1="0" y1="7" x2="120" y2="7" stroke="var(--border-strong)" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.75" vector-effect="non-scaling-stroke"></line>
+        </svg>
+      `;
+    }
+    const min = Math.min(...pts);
+    const max = Math.max(...pts);
+    const span = Math.max(max - min, max * 0.25, 1);
+    const padY = 2;
+    const h = 14 - padY * 2;
+    const coords = pts.map((v, idx) => {
+      const x = (idx / (pts.length - 1)) * 120;
+      const norm = (v - min) / span;
+      const y = 14 - padY - norm * h;
+      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+    });
+    const linePath = coords.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(' ');
+    const areaPath = `${linePath} L120,14 L0,14 Z`;
+    return `
+      <svg class="dsh-tile-spark" viewBox="0 0 120 14" preserveAspectRatio="none" aria-hidden="true">
+        <path d="${areaPath}" fill="var(--accent)" opacity="0.16"></path>
+        <path d="${linePath}" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path>
+      </svg>
+    `;
+  }
+
   function renderStats(container, session, callbacks) {
     const { t, fmtTokens, fmtCompactCount, fmtCost, fmtPct, fmtDuration, escHtml, getLang } = AGY.i18n;
     const { stats, meta, commands, timeline } = session;
@@ -75,6 +167,54 @@
     const speedTitle = speedLines.join('\n');
     const ioTotal = (cs.userInputs || 0) + (fileOps.read || 0) + (fileOps.written || 0);
     const extraToolsCount = Math.max(0, topTools.length - 2);
+    const totalPromptTokens = (ts.inputTokens || 0) + (ts.cacheReadTokens || 0) + (ts.cacheCreationTokens || 0);
+    const hasCacheData = totalPromptTokens > 0;
+    const cacheRate = Math.max(0, Math.min(1, Number(ts.cacheHitRate) || 0));
+    const cachePct = cacheRate * 100;
+    const cacheTone = !hasCacheData ? 'muted' : cachePct >= 70 ? 'good' : cachePct >= 40 ? 'warn' : 'danger';
+    const cacheColor = !hasCacheData
+      ? 'var(--ink-muted)'
+      : cachePct >= 70
+        ? 'var(--good)'
+        : cachePct >= 40
+          ? 'var(--warn)'
+          : 'var(--danger)';
+
+    const ctxMetrics = resolveCurrentContextMetrics(session, t);
+    const ctxClampedPct = ctxMetrics.isUnavailable ? 0 : Math.max(0, Math.min(100, ctxMetrics.usagePct));
+    const ctxTileTitle = [
+      `${t('effectiveWindow')}: ${ctxMetrics.isUnavailable ? '—' : fmtTokens(ctxMetrics.usedTokens)} / ${fmtTokens(ctxMetrics.effectiveWindow)} (${ctxMetrics.isUnavailable ? '—' : `${ctxMetrics.usagePct.toFixed(1)}%`})`,
+      ctxMetrics.nativeWindow > 0 ? `${t('nativeWindow')}: ${fmtTokens(ctxMetrics.nativeWindow)} (${ctxMetrics.isUnavailable ? '—' : `${ctxMetrics.nativeUsagePct.toFixed(1)}%`})` : '',
+      ctxMetrics.sourceMeta.tip || '',
+    ].filter(Boolean).join('\n');
+
+    const speedSubParts = [];
+    if (showAvg) speedSubParts.push(`${t('speedAvgShort')} ${tm.outputTokensPerSec}`);
+    if (tm.avgTtftMs > 0) speedSubParts.push(`${t('ttftShort')} ${fmtDuration(tm.avgTtftMs)}`);
+    if (tm.speedSource !== 'streaming' && displayedSpeed > 0) speedSubParts.push(t('speedEstShort'));
+    const speedSubText = speedSubParts.join(' · ') || (speedMode === 'e2e' ? t('speedModeE2e') : t('speedModeDecode'));
+    const speedSparkHtml = renderSpeedSparklineHtml(timeline?.steps || [], speedMode);
+
+    const turnsCount = cs.turns || 0;
+    const reqsCount = cs.requests || 0;
+    const skillsCount = cs.skillsLoaded || 0;
+    const userInputsCount = cs.userInputs || 0;
+    const evInj = evSum.injection || 0;
+    const evComp = evSum.compaction || 0;
+    const evErr = evSum.error || 0;
+    const evTotal = evInj + evComp + evErr;
+    const evTone = evErr > 0 ? 'danger' : evComp > 0 ? 'warn' : evInj > 0 ? 'good' : 'muted';
+    const turnsSubText = tm.totalActiveMs > 0 ? fmtDuration(tm.totalActiveMs) : '';
+    const stepsSubText = turnsCount > 0 && reqsCount > 0
+      ? `${(reqsCount / turnsCount).toFixed(1)}/${isZh ? '轮' : 't'}`
+      : '';
+    const skillsSubText = skillsCount > 0 ? (isZh ? '已加载' : 'Loaded') : t('noRecords');
+    const userSubText = userInputsCount > 0 ? (isZh ? '查看 ↗' : 'View ↗') : t('noRecords');
+
+    const iconTurnsSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.3L3 5.5"/><path d="M3 2.8v2.7h2.7"/><path d="M3.5 9.5a4.75 4.75 0 0 0 8.2 2.2L13 10.5"/><path d="M13 13.2v-2.7h-2.7"/></svg>';
+    const iconStepsSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13.5 5.5 8 8.5 2.5 5.5 8 2.5Z"/><path d="M2.5 8.5 8 11.5l5.5-3"/><path d="M2.5 11.5 8 14.5l5.5-3"/></svg>';
+    const iconSkillsSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6 8 2.2Z"/></svg>';
+    const iconUserSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4.2A1.7 1.7 0 0 0 11.3 2.5H4.7A1.7 1.7 0 0 0 3 4.2v5.1A1.7 1.7 0 0 0 4.7 11h.3v2.5L8 11h3.3A1.7 1.7 0 0 0 13 9.3V4.2Z"/></svg>';
 
     container.innerHTML = `
       <!-- Row 1: Context Stats (Left) + Plugin Info (Right) -->
@@ -85,32 +225,118 @@
             <span class="card-subtitle mono">${escHtml(meta.title || '')}</span>
           </div>
 
-          <!-- 5-Tile Top Strip -->
+          <!-- 8-Tile Unified Stats Strip (3 Telemetry Hero Tiles + 5 Activity Tiles) -->
           <div class="dsh-stat-strip">
-            <div class="dsh-stat-tile">
-              <div class="dsh-stat-num" style="color:var(--good)">${cs.turns || 0}</div>
-              <div class="dsh-stat-lbl">${escHtml(t('turns'))}</div>
+            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${cacheTone}" data-jump="token-stats" title="${escHtml(cacheTitle)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:${cacheColor}">${hasCacheData ? escHtml(fmtPct(cacheRate, 1)) : '—'}</div>
+                ${ttlBadgeHtml}
+              </div>
+              <div class="dsh-tile-visual">
+                <div class="dsh-tile-bar"><div class="dsh-tile-fill" style="width:${hasCacheData ? cachePct.toFixed(1) : '0'}%;background:${cacheColor}"></div></div>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('cacheHitRateLabel'))}</span>
+                <span class="dsh-tile-sub mono">${hasCacheData ? `${escHtml(t('cacheReadShort'))} ${escHtml(fmtTokens(ts.cacheReadTokens || 0))}/${escHtml(fmtTokens(totalPromptTokens))}` : escHtml(t('noRecords'))}</span>
+              </div>
             </div>
-            <div class="dsh-stat-tile">
-              <div class="dsh-stat-num" style="color:var(--accent)">${cs.requests || 0}</div>
-              <div class="dsh-stat-lbl">${escHtml(t('requests'))}</div>
+
+            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${displayedSpeed > 0 ? 'accent' : 'muted'}" data-jump="calls" title="${escHtml(speedTitle)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:${displayedSpeed > 0 ? 'var(--accent)' : 'var(--ink-muted)'}">
+                  ${displayedSpeed > 0 ? escHtml(String(displayedSpeed)) : '—'}<span class="dsh-tile-unit">tok/s</span>
+                </div>
+                <span class="speed-mode-toggle" role="group">
+                  <button class="speed-mode-btn ${speedMode === 'decode' ? 'active' : ''}" type="button" data-stats-speed="decode">${escHtml(t('speedModeDecode'))}</button>
+                  <button class="speed-mode-btn ${speedMode === 'e2e' ? 'active' : ''}" type="button" data-stats-speed="e2e">${escHtml(t('speedModeE2e'))}</button>
+                </span>
+              </div>
+              <div class="dsh-tile-visual">${speedSparkHtml}</div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('outputSpeed'))}</span>
+                <span class="dsh-tile-sub mono">${escHtml(speedSubText)}</span>
+              </div>
             </div>
-            <div class="dsh-stat-tile">
-              <div class="dsh-stat-num" style="color:var(--cat-injected)">${cs.skillsLoaded || 0}</div>
-              <div class="dsh-stat-lbl">${escHtml(t('skillsLoadedLabel'))}</div>
+
+            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${ctxMetrics.tone}" data-jump="current-context" title="${escHtml(ctxTileTitle)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:${ctxMetrics.barColor}">${ctxMetrics.isUnavailable ? '—' : `${ctxMetrics.usagePct.toFixed(1)}%`}</div>
+                <span class="obs-source-badge ${ctxMetrics.sourceMeta.cls}" title="${escHtml(ctxMetrics.sourceMeta.tip)}">${escHtml(ctxMetrics.sourceMeta.label)}</span>
+              </div>
+              <div class="dsh-tile-visual">
+                <div class="dsh-tile-bar"><div class="dsh-tile-fill" style="width:${ctxClampedPct.toFixed(1)}%;background:${ctxMetrics.barColor}"></div></div>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('contextUsageLabel'))}</span>
+                <span class="dsh-tile-sub mono">${ctxMetrics.isUnavailable ? '—' : escHtml(fmtTokens(ctxMetrics.usedTokens))} / ${escHtml(fmtTokens(ctxMetrics.effectiveWindow))}</span>
+              </div>
             </div>
-            <div class="dsh-stat-tile">
-              <div class="dsh-stat-num" style="color:#16a34a">${cs.userInputs || 0}</div>
-              <div class="dsh-stat-lbl">${escHtml(t('userInputsLabel'))}</div>
+
+            <div class="dsh-stat-tile dsh-stat-tile--mini" data-tone="good" title="${escHtml(`${t('turns')}: ${turnsCount}${turnsSubText ? ` · ${t('activeDuration')} ${turnsSubText}` : ''}`)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:var(--good)">${turnsCount}</div>
+                <span class="dsh-tile-icon" aria-hidden="true">${iconTurnsSvg}</span>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('turns'))}</span>
+                ${turnsSubText ? `<span class="dsh-tile-sub mono">${escHtml(turnsSubText)}</span>` : ''}
+              </div>
             </div>
-            <div class="dsh-stat-tile" data-jump="events" style="cursor:pointer">
-              <div class="dsh-stat-lbl">${escHtml(t('ctxEventsLabel'))}</div>
-              <div class="dsh-ev-inline">
-                <span style="color:var(--good)">${escHtml(t('evInjection'))} ${evSum.injection || 0}</span>
-                <span style="color:var(--ink-muted)">/</span>
-                <span style="color:var(--danger)">${escHtml(t('evCompaction'))} ${evSum.compaction || 0}</span>
-                <span style="color:var(--ink-muted)">/</span>
-                <span style="color:var(--cat-injected)">${escHtml(t('evError'))} ${evSum.error || 0}</span>
+
+            <div class="dsh-stat-tile dsh-stat-tile--mini" data-tone="accent" data-jump="calls" title="${escHtml(`${t('requests')}: ${reqsCount}${stepsSubText ? ` (${stepsSubText})` : ''}`)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:var(--accent)">${reqsCount}</div>
+                <span class="dsh-tile-icon" aria-hidden="true">${iconStepsSvg}</span>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('requests'))}</span>
+                ${stepsSubText ? `<span class="dsh-tile-sub mono">${escHtml(stepsSubText)}</span>` : ''}
+              </div>
+            </div>
+
+            <div class="dsh-stat-tile dsh-stat-tile--mini" data-tone="purple" title="${escHtml(`${t('skillsLoadedLabel')}: ${skillsCount}`)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:var(--cat-injected)">${skillsCount}</div>
+                <span class="dsh-tile-icon" aria-hidden="true">${iconSkillsSvg}</span>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('skillsLoadedLabel'))}</span>
+                <span class="dsh-tile-sub">${escHtml(skillsSubText)}</span>
+              </div>
+            </div>
+
+            <div class="dsh-stat-tile dsh-stat-tile--mini" data-tone="good" data-jump="user" title="${escHtml(`${t('userInputsLabel')}: ${userInputsCount}`)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:var(--good)">${userInputsCount}</div>
+                <span class="dsh-tile-icon" aria-hidden="true">${iconUserSvg}</span>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('userInputsLabel'))}</span>
+                <span class="dsh-tile-sub">${escHtml(userSubText)}</span>
+              </div>
+            </div>
+
+            <div class="dsh-stat-tile dsh-stat-tile--mini dsh-stat-tile--events" data-tone="${evTone}" data-jump="events" title="${escHtml(`${t('ctxEventsLabel')}: ${t('evInjection')} ${evInj} / ${t('evCompaction')} ${evComp} / ${t('evError')} ${evErr}`)}">
+              <div class="dsh-ev-pills">
+                <span class="dsh-ev-pill is-good ${evInj > 0 ? '' : 'is-zero'}">
+                  <i class="dsh-ev-dot" aria-hidden="true"></i>
+                  <span>${escHtml(t('evInjection'))}</span>
+                  <b class="mono">${evInj}</b>
+                </span>
+                <span class="dsh-ev-pill is-danger ${evComp > 0 ? '' : 'is-zero'}">
+                  <i class="dsh-ev-dot" aria-hidden="true"></i>
+                  <span>${escHtml(t('evCompaction'))}</span>
+                  <b class="mono">${evComp}</b>
+                </span>
+                <span class="dsh-ev-pill is-purple ${evErr > 0 ? '' : 'is-zero'}">
+                  <i class="dsh-ev-dot" aria-hidden="true"></i>
+                  <span>${escHtml(t('evError'))}</span>
+                  <b class="mono">${evErr}</b>
+                </span>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('ctxEventsLabel'))}</span>
+                <span class="dsh-tile-sub mono">${escHtml(t('dshSubTotal'))} ${evTotal}</span>
               </div>
             </div>
           </div>
@@ -358,7 +584,8 @@
     });
 
     container.querySelectorAll('[data-stats-speed]').forEach(btn => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         callbacks?.onChangeSpeedMode?.(btn.getAttribute('data-stats-speed') || 'decode');
       });
     });
@@ -396,25 +623,17 @@
   function renderCurrentContext(container, session) {
     const { t, fmtTokens, escHtml } = AGY.i18n;
     const { meta, currentContext } = session;
-    const obs = session.observation || null;
-    const comp = currentContext?.composition || {};
-    const usedTokens = obs ? obs.usedTokens : (currentContext?.usedTokens ?? comp.total ?? 0);
-    const usagePct = obs ? Number(obs.usagePct || 0) : Number(currentContext?.usagePct || 0);
-    const nativeUsagePct = obs ? Number(obs.nativeUsagePct || 0) : Number(currentContext?.nativeUsagePct || 0);
-    const effectiveWindow = obs?.compactionLimit || currentContext?.contextWindow || 0;
-    const nativeWindow = obs?.nativeLimit || Number(currentContext?.nativeContextWindow || meta.contextWindow || 0);
-    const fallbackSource = String(meta.contextSource || '').startsWith('official') ? 'measured' : 'estimated';
-    const tokenSource = obs?.tokenSource || currentContext?.tokenSource || fallbackSource;
-    const tokenSourceReason = obs?.tokenSourceReason || currentContext?.tokenSourceReason || '';
-    const sourceMeta = resolveObservationMeta(t, tokenSource, tokenSourceReason);
-    const isUnavailable = tokenSource === 'unavailable';
-    const pctColor = isUnavailable
-      ? 'var(--ink-muted)'
-      : usagePct >= 80
-        ? 'var(--danger)'
-        : usagePct >= 60
-          ? 'var(--warn)'
-          : 'var(--ink)';
+    const {
+      comp,
+      usedTokens,
+      usagePct,
+      nativeUsagePct,
+      effectiveWindow,
+      nativeWindow,
+      sourceMeta,
+      isUnavailable,
+      pctColor,
+    } = resolveCurrentContextMetrics(session, t);
     const isZh = AGY.i18n.getLang() === 'zh';
     const modelDisplay = (isZh ? meta.modelLabelZh : meta.modelLabel) || meta.modelLabel || meta.model;
 
