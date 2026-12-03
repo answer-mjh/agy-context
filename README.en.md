@@ -90,6 +90,12 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 
 ## Changelog
 
+### v0.1.7
+- **Manual 4-mode theme switcher with persistence**: added a compact topbar cycle button (`Auto / Dark / Light / HC`, collapsing to an icon button in the 440px Aux sidebar) and a synced 4-option segmented selector in Preferences; persists `themeMode` with SSR Zero-FOUC injection, locks manual themes against host `theme-change` events, and restores host/system detection when switched back to `Auto`.
+- **Sitewide Linear/Vercel visual polish**: refined Light, Dark, and High-Contrast semantic tokens, card elevation, and 440px narrow-sidebar zero-overflow layout.
+- **Unified 8-tile Context Stats strip & developer guide**: upgraded Context Stats into 3 Hero tiles (Cache Hit Rate, Output Speed with Decode/E2E toggle & sparkline, Context Usage) + 5 Mini tiles, and added the 15-chapter `docs/DEVELOPMENT.md`.
+- **Subagent Insights rollup**: filters subagent rows from the Insights list while rolling their usage into the root session family totals.
+
 ### v0.1.6
 - **Version & Updates card**: the Preferences drawer now shows the installed version, last check time and latest release status, with manual checks, an auto-check toggle and an optional update proxy.
 - **Built-in self-updater**: downloads the GitHub Release zip into the installed plugin directory, verifies `SHA256SUMS.txt`, swaps files and asks for a plugin reload or Antigravity restart. Antigravity does not auto-update third-party plugins by itself.

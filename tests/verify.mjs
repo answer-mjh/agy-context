@@ -112,6 +112,13 @@ async function run() {
   assert.ok(compareSemver('1.0.0', '1.0.0-beta.9') > 0);
   assert.equal(parseChecksums(`${'a'.repeat(64)}  agy-context-0.1.6.zip\n`).get('agy-context-0.1.6.zip'), 'a'.repeat(64));
   assert.equal(DEFAULT_PREFS.autoCheckUpdates, true);
+  assert.equal(DEFAULT_PREFS.themeMode, 'auto');
+  for (const mode of ['auto', 'dark', 'light', 'hc']) {
+    assert.equal(sanitizePrefs({ themeMode: mode }).themeMode, mode);
+  }
+  for (const badMode of ['solarized', '', null, 42]) {
+    assert.equal(sanitizePrefs({ themeMode: badMode }).themeMode, 'auto');
+  }
   assert.equal(sanitizePrefs({ autoCheckUpdates: false }).autoCheckUpdates, false);
   assert.equal(sanitizePrefs({ updateProxy: '127.0.0.1:7890' }).updateProxy, 'http://127.0.0.1:7890');
   assert.equal(sanitizePrefs({ updateProxy: 'file:///tmp/proxy' }).updateProxy, '');
@@ -1105,8 +1112,11 @@ async function run() {
       assert.ok(htmlText.includes('window.__AGY_INIT_PREFS__='), `${htmlPath} missing window.__AGY_INIT_PREFS__=`);
       const m = htmlText.match(/window\.__AGY_INIT_PREFS__=(\{[\s\S]*?\});/);
       assert.ok(m, `${htmlPath} __AGY_INIT_PREFS__ assignment not parseable`);
+      assert.ok(!htmlText.includes('__AGY_INIT_THEME__'), `${htmlPath} still contains raw __AGY_INIT_THEME__ placeholder`);
+      assert.match(htmlText, /<body[^>]*\bdata-theme="(light|dark|hc)"/, `${htmlPath} missing valid initial data-theme`);
       const parsedPrefs = JSON.parse(m[1]);
       assert.ok(parsedPrefs && typeof parsedPrefs.lang === 'string');
+      assert.ok(['auto', 'dark', 'light', 'hc'].includes(parsedPrefs.themeMode), `${htmlPath} invalid parsedPrefs.themeMode`);
     }
     console.log('[verify] Rendered HTML window.__AGY_INIT_PREFS__ injection OK');
 
@@ -1122,6 +1132,7 @@ async function run() {
         quotaWindow: '7d',
         quotaDirection: 'used',
         billingDay: 25,
+        themeMode: 'hc',
       }),
     });
     assert.equal(prefsWeeklyPost.status, 200);
@@ -1130,11 +1141,26 @@ async function run() {
     assert.equal(prefsWeeklySaved.quotaWindow, '7d');
     assert.equal(prefsWeeklySaved.quotaDirection, 'used');
     assert.equal(prefsWeeklySaved.billingDay, 25);
+    assert.equal(prefsWeeklySaved.themeMode, 'hc');
+    const auxHcRes = await fetch(`${server.url}/aux`);
+    assert.equal(auxHcRes.status, 200);
+    const auxHcHtml = await auxHcRes.text();
+    assert.ok(auxHcHtml.includes('data-theme="hc"'), '/aux should inject data-theme="hc"');
+    assert.ok(auxHcHtml.includes('"themeMode":"hc"'), '/aux should embed "themeMode":"hc" in __AGY_INIT_PREFS__');
+    const prefsInvalidThemePost = await fetch(`${server.url}/api/prefs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ themeMode: 'invalid-mode' }),
+    });
+    assert.equal(prefsInvalidThemePost.status, 200);
+    const prefsInvalidThemeSaved = await prefsInvalidThemePost.json();
+    assert.equal(prefsInvalidThemeSaved.themeMode, 'auto');
     const prefsRestore = await fetch(`${server.url}/api/prefs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         lang: currentPrefs.lang,
+        themeMode: currentPrefs.themeMode || 'auto',
         insightsRange: currentPrefs.insightsRange,
         quotaWindow: currentPrefs.quotaWindow || 'tightest',
         quotaDirection: currentPrefs.quotaDirection || 'remaining',

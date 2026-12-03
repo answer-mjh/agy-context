@@ -61,7 +61,7 @@ function normalizeQuery(raw) {
   return out;
 }
 
-export function createRouter({ version = '0.1.6', pluginRoot } = {}) {
+export function createRouter({ version = '0.1.7', pluginRoot } = {}) {
   const projectionStore = new ProjectionStore();
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);
@@ -103,8 +103,14 @@ export function createRouter({ version = '0.1.6', pluginRoot } = {}) {
         .replace(/__AGY_VERSION__/g, version);
       htmlTemplateCache.set(viewMode, template);
     }
-    const prefsJson = JSON.stringify(loadPrefs()).replace(/</g, '\\u003c');
-    const html = template.replace('=__AGY_INIT_PREFS__;', () => `=${prefsJson};`);
+    const prefs = loadPrefs();
+    const initTheme = (prefs.themeMode === 'light' || prefs.themeMode === 'dark' || prefs.themeMode === 'hc')
+      ? prefs.themeMode
+      : 'dark';
+    const prefsJson = JSON.stringify(prefs).replace(/</g, '\\u003c');
+    const html = template
+      .replace('__AGY_INIT_THEME__', () => initTheme)
+      .replace('=__AGY_INIT_PREFS__;', () => `=${prefsJson};`);
     return {
       status: 200,
       contentType: 'text/html; charset=utf-8',

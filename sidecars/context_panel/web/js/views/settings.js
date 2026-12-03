@@ -1,6 +1,26 @@
 (function (global) {
   const AGY = (global.AGY_CTX = global.AGY_CTX || {});
 
+  const THEME_OPTIONS = [
+    { mode: 'auto', shortKey: 'themeAuto', fullKey: 'themeAutoFull' },
+    { mode: 'dark', shortKey: 'themeDark', fullKey: 'themeDarkFull' },
+    { mode: 'light', shortKey: 'themeLight', fullKey: 'themeLightFull' },
+    { mode: 'hc', shortKey: 'themeHc', fullKey: 'themeHcFull' },
+  ];
+
+  function renderThemeIconSvg(mode) {
+    if (mode === 'dark') {
+      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z"/></svg>';
+    }
+    if (mode === 'light') {
+      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>';
+    }
+    if (mode === 'hc') {
+      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2V2.4Z" fill="currentColor" stroke="none"/></svg>';
+    }
+    return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.6" width="12" height="8.4" rx="1.6"/><path d="M5.5 13.4h5M8 11v2.4"/></svg>';
+  }
+
   function fmtUpdateCheckedAt(ms) {
     const checkedAt = Number(ms) || 0;
     if (!checkedAt) return '';
@@ -99,6 +119,27 @@
       return;
     }
 
+    const currentThemeMode = (prefs && ['auto', 'dark', 'light', 'hc'].includes(prefs.themeMode))
+      ? prefs.themeMode
+      : 'auto';
+    const resolvedTheme = AGY.bridge && typeof AGY.bridge.getResolvedTheme === 'function'
+      ? AGY.bridge.getResolvedTheme()
+      : (document.body.getAttribute('data-theme') || 'dark');
+    const resolvedLabelKey = resolvedTheme === 'light'
+      ? 'themeLightFull'
+      : resolvedTheme === 'hc'
+        ? 'themeHcFull'
+        : 'themeDarkFull';
+    const resolvedHint = currentThemeMode === 'auto'
+      ? t('themeResolvedHint').replace('{theme}', t(resolvedLabelKey))
+      : '';
+
+    const themeButtonsHtml = THEME_OPTIONS.map((opt) => {
+      const active = currentThemeMode === opt.mode;
+      const fullLabel = t(opt.fullKey);
+      return `<button type="button" class="theme-seg-btn ${active ? 'active' : ''}" data-theme-option="${opt.mode}" role="radio" aria-checked="${active ? 'true' : 'false'}" title="${escHtml(fullLabel)}">${renderThemeIconSvg(opt.mode)}<span>${escHtml(t(opt.shortKey))}</span></button>`;
+    }).join('');
+
     container.innerHTML = `
       <div class="drawer-panel" id="settings-drawer-panel">
         <div class="card-header">
@@ -114,6 +155,16 @@
             <option value="zh" ${prefs.lang === 'zh' ? 'selected' : ''}>简体中文</option>
             <option value="en" ${prefs.lang === 'en' ? 'selected' : ''}>English</option>
           </select>
+        </div>
+
+        <div class="setting-row setting-row-theme">
+          <div class="setting-row-head">
+            <span>${escHtml(t('prefTheme'))}</span>
+            ${resolvedHint ? `<span class="setting-row-hint">${escHtml(resolvedHint)}</span>` : ''}
+          </div>
+          <div class="theme-seg-group" role="radiogroup" aria-label="${escHtml(t('prefTheme'))}">
+            ${themeButtonsHtml}
+          </div>
         </div>
 
         <div class="setting-row">
@@ -197,6 +248,15 @@
         }
       });
     }
+
+    container.querySelectorAll('[data-theme-option]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.getAttribute('data-theme-option');
+        if (nextMode && nextMode !== currentThemeMode) {
+          callbacks?.onSavePref?.({ themeMode: nextMode });
+        }
+      });
+    });
 
     container.querySelectorAll('[data-pref]').forEach(sel => {
       sel.addEventListener('change', () => {

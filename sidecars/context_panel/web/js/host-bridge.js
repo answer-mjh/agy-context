@@ -1,10 +1,22 @@
 (function (global) {
   const AGY = (global.AGY_CTX = global.AGY_CTX || {});
 
+  let themeMode = 'auto';
+  let lastHostTheme = undefined;
+  let themeSyncInitialized = false;
+
   function getSidecarApi() {
     return (typeof window.sidecar === 'object' && window.sidecar !== null)
       ? window.sidecar
       : null;
+  }
+
+  function isConcreteTheme(value) {
+    return value === 'light' || value === 'dark' || value === 'hc';
+  }
+
+  function normalizeThemeMode(mode) {
+    return mode === 'auto' || isConcreteTheme(mode) ? mode : 'auto';
   }
 
   function parseColorRgb(raw) {
@@ -48,11 +60,42 @@
     return 'dark';
   }
 
+  function resolveTheme(explicitOverride) {
+    if (themeMode !== 'auto') {
+      return themeMode;
+    }
+    if (isConcreteTheme(explicitOverride)) {
+      return explicitOverride;
+    }
+    if (isConcreteTheme(lastHostTheme)) {
+      return lastHostTheme;
+    }
+    return detectTheme();
+  }
+
   function applyTheme(explicit) {
-    const mode = explicit === 'light' || explicit === 'dark' || explicit === 'hc'
-      ? explicit
-      : detectTheme();
-    document.body.setAttribute('data-theme', mode);
+    const resolved = resolveTheme(explicit);
+    if (document.body) {
+      document.body.setAttribute('data-theme', resolved);
+    }
+    return resolved;
+  }
+
+  function setThemeMode(mode) {
+    themeMode = normalizeThemeMode(mode);
+    return applyTheme();
+  }
+
+  function getThemeMode() {
+    return themeMode;
+  }
+
+  function getResolvedTheme() {
+    const attr = document.body ? document.body.getAttribute('data-theme') : '';
+    if (isConcreteTheme(attr)) {
+      return attr;
+    }
+    return resolveTheme();
   }
 
   let pushedConversationId = '';
@@ -67,8 +110,16 @@
     }
   }
 
-  function initThemeSync() {
+  function initThemeSync(initialMode) {
+    if (initialMode !== undefined) {
+      themeMode = normalizeThemeMode(initialMode);
+    } else if (global.__AGY_INIT_PREFS__ && global.__AGY_INIT_PREFS__.themeMode) {
+      themeMode = normalizeThemeMode(global.__AGY_INIT_PREFS__.themeMode);
+    }
     applyTheme();
+    if (themeSyncInitialized) return;
+    themeSyncInitialized = true;
+
     window.addEventListener('message', (ev) => {
       const data = ev && ev.data;
       if (!data || typeof data !== 'object') return;
@@ -81,10 +132,11 @@
             }
           }
         }
-        const explicit = data.theme === 'light' || data.theme === 'dark' || data.theme === 'hc'
-          ? data.theme
-          : undefined;
-        setTimeout(() => applyTheme(explicit), 15);
+        const explicit = isConcreteTheme(data.theme) ? data.theme : undefined;
+        lastHostTheme = explicit;
+        if (themeMode === 'auto') {
+          setTimeout(() => applyTheme(explicit), 15);
+        }
       } else if (
         data.type === 'conversation-change' ||
         data.type === 'active-conversation' ||
@@ -101,8 +153,18 @@
     });
 
     if (window.matchMedia) {
-      const mq = window.matchMedia('(prefers-color-scheme: light)');
-      if (mq.addEventListener) mq.addEventListener('change', () => applyTheme());
+      const mqScheme = window.matchMedia('(prefers-color-scheme: light)');
+      if (mqScheme.addEventListener) {
+        mqScheme.addEventListener('change', () => {
+          if (themeMode === 'auto') applyTheme();
+        });
+      }
+      const mqContrast = window.matchMedia('(prefers-contrast: more)');
+      if (mqContrast.addEventListener) {
+        mqContrast.addEventListener('change', () => {
+          if (themeMode === 'auto') applyTheme();
+        });
+      }
     }
   }
 
@@ -225,6 +287,9 @@
   AGY.bridge = {
     initThemeSync,
     applyTheme,
+    setThemeMode,
+    getThemeMode,
+    getResolvedTheme,
     getHostConversationId,
     onConversationChange,
     apiFetch,

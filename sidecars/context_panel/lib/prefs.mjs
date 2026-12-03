@@ -4,6 +4,7 @@ import { resolveDataDir } from './env.mjs';
 
 export const DEFAULT_PREFS = Object.freeze({
   lang: 'zh',
+  themeMode: 'auto',
   insightsRange: '30d',
   insightsSort: 'recent',
   timelineGranularity: 'step',
@@ -22,6 +23,7 @@ export const DEFAULT_PREFS = Object.freeze({
 
 const ALLOWED_ENUMS = {
   lang: new Set(['zh', 'en']),
+  themeMode: new Set(['auto', 'dark', 'light', 'hc']),
   insightsRange: new Set(['today', 'weekly_quota', '7d', '30d', 'all']),
   insightsSort: new Set(['recent', 'tokens', 'context', 'cost']),
   timelineGranularity: new Set(['step', 'turn']),

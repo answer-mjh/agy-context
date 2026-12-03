@@ -9,6 +9,7 @@
     page: isAuxPane ? 'context' : 'insights', // 'insights' | 'context' | 'fleet'
     prefs: {
       lang: 'zh',
+      themeMode: 'auto',
       insightsRange: '30d',
       insightsSort: 'recent',
       timelineGranularity: 'step',
@@ -116,6 +117,32 @@
     return s ? `?${s}` : '';
   }
 
+  const THEME_MODES = ['auto', 'dark', 'light', 'hc'];
+
+  function normalizeThemeMode(mode) {
+    return THEME_MODES.includes(mode) ? mode : 'auto';
+  }
+
+  function renderThemeIconSvg(mode) {
+    if (mode === 'dark') {
+      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z"/></svg>';
+    }
+    if (mode === 'light') {
+      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>';
+    }
+    if (mode === 'hc') {
+      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2V2.4Z" fill="currentColor" stroke="none"/></svg>';
+    }
+    return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.6" width="12" height="8.4" rx="1.6"/><path d="M5.5 13.4h5M8 11v2.4"/></svg>';
+  }
+
+  function getThemeLabels(mode, t) {
+    if (mode === 'dark') return { shortLabel: t('themeDark'), fullLabel: t('themeDarkFull') };
+    if (mode === 'light') return { shortLabel: t('themeLight'), fullLabel: t('themeLightFull') };
+    if (mode === 'hc') return { shortLabel: t('themeHc'), fullLabel: t('themeHcFull') };
+    return { shortLabel: t('themeAuto'), fullLabel: t('themeAutoFull') };
+  }
+
   function renderTopbar() {
     const { t, escHtml } = AGY.i18n;
     const topbar = document.getElementById('topbar');
@@ -155,6 +182,14 @@
       </div>
       <div class="topbar-right">
         <button class="btn btn-sm ${manualRefreshDone ? 'is-refreshed' : ''}" id="btn-refresh" ${manualRefreshing ? 'disabled' : ''}>${renderRefreshButtonContent()}</button>
+        ${(() => {
+          const curMode = normalizeThemeMode(appState.prefs.themeMode);
+          const nextMode = THEME_MODES[(THEME_MODES.indexOf(curMode) + 1) % THEME_MODES.length];
+          const curLabels = getThemeLabels(curMode, t);
+          const nextLabels = getThemeLabels(nextMode, t);
+          const tip = t('themeToggleTip').replace('{mode}', curLabels.fullLabel).replace('{next}', nextLabels.fullLabel);
+          return `<button type="button" class="btn btn-sm btn-theme" id="btn-theme" data-theme-mode="${escHtml(curMode)}" title="${escHtml(tip)}" aria-label="${escHtml(tip)}">${renderThemeIconSvg(curMode)}<span class="btn-theme-label">${escHtml(curLabels.shortLabel)}</span></button>`;
+        })()}
         <button class="btn btn-sm" id="btn-lang">${escHtml(t('langToggle'))}</button>
         <button class="btn btn-sm" id="btn-settings">${escHtml(t('settings'))}</button>
       </div>
@@ -215,6 +250,15 @@
 
     const refBtn = topbar.querySelector('#btn-refresh');
     if (refBtn) refBtn.addEventListener('click', () => { void handleManualRefresh(); });
+
+    const themeBtn = topbar.querySelector('#btn-theme');
+    if (themeBtn) {
+      themeBtn.addEventListener('click', () => {
+        const curMode = normalizeThemeMode(appState.prefs.themeMode);
+        const nextMode = THEME_MODES[(THEME_MODES.indexOf(curMode) + 1) % THEME_MODES.length];
+        savePrefPatch({ themeMode: nextMode });
+      });
+    }
 
     const langBtn = topbar.querySelector('#btn-lang');
     if (langBtn) {
@@ -403,6 +447,13 @@
   }
 
   async function savePrefPatch(patch) {
+    const hasThemePatch = Boolean(patch && Object.prototype.hasOwnProperty.call(patch, 'themeMode'));
+    const isThemeOnly = hasThemePatch && Object.keys(patch).length === 1;
+    if (hasThemePatch) {
+      const nextThemeMode = normalizeThemeMode(patch.themeMode);
+      appState.prefs = Object.assign({}, appState.prefs, { themeMode: nextThemeMode });
+      AGY.bridge.setThemeMode(nextThemeMode);
+    }
     try {
       const saved = await AGY.bridge.apiFetch('/api/prefs', {
         method: 'POST',
@@ -419,6 +470,11 @@
       });
     }
     applyPrefsToState(patch);
+    if (isThemeOnly) {
+      renderTopbar();
+      renderSettings();
+      return;
+    }
     paneDirty.insights = true;
     paneDirty.context = true;
     paneDirty.fleet = true;
@@ -436,6 +492,7 @@
 
   function applyPrefsToState(patch) {
     AGY.i18n.setLang(appState.prefs.lang);
+    AGY.bridge.setThemeMode(appState.prefs.themeMode || 'auto');
     if (!patch || patch.insightsRange) appState.insightsFilters.range = appState.prefs.insightsRange;
     if (!patch || patch.quotaWindow) appState.insightsFilters.quotaWindow = appState.prefs.quotaWindow || 'tightest';
     if (!patch || patch.quotaDirection) appState.insightsFilters.quotaDirection = appState.prefs.quotaDirection || 'remaining';
@@ -1363,7 +1420,17 @@
   }
 
   async function bootstrap() {
-    AGY.bridge.initThemeSync();
+    if (global.__AGY_INIT_PREFS__ && typeof global.__AGY_INIT_PREFS__ === 'object') {
+      appState.prefs = Object.assign({}, appState.prefs, global.__AGY_INIT_PREFS__);
+    } else {
+      try {
+        const fetchedPrefs = await AGY.bridge.apiFetch('/api/prefs');
+        appState.prefs = Object.assign({}, appState.prefs, fetchedPrefs);
+      } catch {
+        // use defaults
+      }
+    }
+    AGY.bridge.initThemeSync(appState.prefs.themeMode || 'auto');
     if (isAuxPane) {
       const hostConv = AGY.bridge.getHostConversationId();
       if (hostConv) {
@@ -1375,15 +1442,6 @@
           loadActivePage(true);
         }
       });
-    }
-    if (global.__AGY_INIT_PREFS__ && typeof global.__AGY_INIT_PREFS__ === 'object') {
-      appState.prefs = Object.assign({}, appState.prefs, global.__AGY_INIT_PREFS__);
-    } else {
-      try {
-        appState.prefs = await AGY.bridge.apiFetch('/api/prefs');
-      } catch {
-        // use defaults
-      }
     }
     applyPrefsToState();
     renderTopbar();
