@@ -19,7 +19,7 @@ import {
   parseOfficialContext,
 } from './official-context.mjs';
 
-const CACHE_VERSION = 14;
+const CACHE_VERSION = 15;
 const SLICE_MS = 5 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 

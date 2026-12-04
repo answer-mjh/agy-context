@@ -90,6 +90,10 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 
 ## Changelog
 
+### v0.1.8
+- **Exact context usage alignment with official Antigravity API usage**: `official-context.mjs` now prefers the latest turn's actual API `usage` (`input + cacheRead + cacheCreation + output`) for `usedTokens`, falling back to `estimatedTokensUsed` / `breakdownSum` only when prompt usage is unavailable—eliminating heuristic tokenizer drift and missing latest-turn output against the official UI.
+- **Proportional non-negative composition scaling**: `normalizeComposition` and `officialCompositionWithSplit` add latest-turn output to `assistant` before scaling all 10 buckets proportionally and reconciling rounding residuals cleanly without zeroing `injected` or producing negative buckets; bumped `CACHE_VERSION` to `15` and updated `docs/DEVELOPMENT.md`.
+
 ### v0.1.7
 - **Manual 4-mode theme switcher with persistence**: added a compact topbar cycle button (`Auto / Dark / Light / HC`, collapsing to an icon button in the 440px Aux sidebar) and a synced 4-option segmented selector in Preferences; persists `themeMode` with SSR Zero-FOUC injection, locks manual themes against host `theme-change` events, and restores host/system detection when switched back to `Auto`.
 - **Sitewide Linear/Vercel visual polish**: refined Light, Dark, and High-Contrast semantic tokens, card elevation, and 440px narrow-sidebar zero-overflow layout.

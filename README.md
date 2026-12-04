@@ -119,6 +119,10 @@ Antigravity 不会自动更新第三方插件。agy-context **0.1.6+** 在插件
 
 ## 更新日志
 
+### v0.1.8
+- **上下文用量精确对齐官方真实 API Usage**：`official-context.mjs` 主指标 `usedTokens` 优先取最后一轮真实 API `usage`（`input + cacheRead + cacheCreation + output`），无有效 usage 时再回退 `estimatedTokensUsed` / `breakdownSum`，消除与 Antigravity 官方主界面之间的启发式估算偏差与漏计本轮输出问题。
+- **分类构成条等比缩放守恒**：`normalizeComposition` 与 `officialCompositionWithSplit` 改为先将本轮输出计入 `assistant` 再对十桶等比缩放并以最大桶守恒补偿尾差，避免真实值与估算值存在正负差时冲零 `injected` 或出现负桶；同步将投影缓存升级至 `CACHE_VERSION = 15`，并更新 `docs/DEVELOPMENT.md` 开发架构文档。
+
 ### v0.1.7
 - **新增 4 档手动主题切换与持久化**：顶栏新增紧凑主题循环按钮（`自动 / 深色 / 浅色 / 高对比`，440px Aux 窄侧栏自动收紧为纯图标），偏好设置抽屉新增 4 档分段选择器并实时双向同步；支持首屏 SSR 注入防闪烁，手动锁定主题时不被宿主 `theme-change` 覆盖，切回 `自动` 立即恢复宿主/系统主题。
 - **全站 Linear / Vercel 风格三主题视觉精修**：重构 Light / Dark / High-Contrast 语义色板、圆角、阴影层次与 440px 侧栏零溢出排版。

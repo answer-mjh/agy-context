@@ -480,28 +480,78 @@ function emptyBuckets() {
   };
 }
 
-function normalizeComposition(buckets, total) {
+const COMPOSITION_KEYS = [
+  'systemBase',
+  'toolDefs',
+  'tools',
+  'user',
+  'injected',
+  'skills',
+  'assistant',
+  'thinking',
+  'media',
+  'other',
+];
+
+function normalizeComposition(buckets, total, options = {}) {
+  const cleanTotal = Math.max(0, Math.round(Number(total) || 0));
   const composition = {
-    systemBase: Math.max(0, Math.round(buckets.systemBase)),
-    toolDefs: Math.max(0, Math.round(buckets.toolDefs)),
-    tools: Math.max(0, Math.round(buckets.tools)),
-    user: Math.max(0, Math.round(buckets.user)),
-    injected: Math.max(0, Math.round(buckets.injected)),
-    skills: Math.max(0, Math.round(buckets.skills)),
-    assistant: Math.max(0, Math.round(buckets.assistant)),
-    thinking: Math.max(0, Math.round(buckets.thinking)),
-    media: Math.max(0, Math.round(buckets.media)),
-    other: Math.max(0, Math.round(buckets.other)),
-    total: Math.max(0, Math.round(total)),
+    systemBase: Math.max(0, Math.round(Number(buckets?.systemBase) || 0)),
+    toolDefs: Math.max(0, Math.round(Number(buckets?.toolDefs) || 0)),
+    tools: Math.max(0, Math.round(Number(buckets?.tools) || 0)),
+    user: Math.max(0, Math.round(Number(buckets?.user) || 0)),
+    injected: Math.max(0, Math.round(Number(buckets?.injected) || 0)),
+    skills: Math.max(0, Math.round(Number(buckets?.skills) || 0)),
+    assistant: Math.max(0, Math.round(Number(buckets?.assistant) || 0)),
+    thinking: Math.max(0, Math.round(Number(buckets?.thinking) || 0)),
+    media: Math.max(0, Math.round(Number(buckets?.media) || 0)),
+    other: Math.max(0, Math.round(Number(buckets?.other) || 0)),
+    total: cleanTotal,
   };
-  const sum = composition.systemBase + composition.toolDefs + composition.tools + composition.user
-    + composition.injected + composition.skills + composition.assistant
-    + composition.thinking + composition.media + composition.other;
-  if (composition.total > 0 && sum !== composition.total) {
-    composition.injected += composition.total - sum;
-    if (composition.injected < 0) {
-      composition.assistant += composition.injected;
-      composition.injected = 0;
+
+  const rawSum = COMPOSITION_KEYS.reduce((acc, k) => acc + composition[k], 0);
+  const latestOutput = toInt(options?.latestOutputTokens);
+  if (latestOutput > 0 && rawSum > 0) {
+    composition.assistant += latestOutput;
+  }
+
+  const sum = COMPOSITION_KEYS.reduce((acc, k) => acc + composition[k], 0);
+  if (cleanTotal > 0) {
+    if (sum === 0) {
+      composition.other = cleanTotal;
+    } else if (sum !== cleanTotal) {
+      const scale = cleanTotal / sum;
+      for (const k of COMPOSITION_KEYS) {
+        if (composition[k] > 0) {
+          composition[k] = Math.max(0, Math.round(composition[k] * scale));
+        }
+      }
+      const scaledSum = COMPOSITION_KEYS.reduce((acc, k) => acc + composition[k], 0);
+      const residual = cleanTotal - scaledSum;
+      if (residual > 0) {
+        let targetKey = 'other';
+        let maxVal = -1;
+        for (const k of COMPOSITION_KEYS) {
+          if (composition[k] > maxVal) {
+            maxVal = composition[k];
+            targetKey = k;
+          }
+        }
+        composition[targetKey] += residual;
+      } else if (residual < 0) {
+        const sortedKeys = [...COMPOSITION_KEYS].sort((a, b) => composition[b] - composition[a]);
+        let toSub = -residual;
+        for (const k of sortedKeys) {
+          if (toSub <= 0) break;
+          const take = Math.min(composition[k], toSub);
+          composition[k] -= take;
+          toSub -= take;
+        }
+      }
+    }
+  } else {
+    for (const k of COMPOSITION_KEYS) {
+      composition[k] = 0;
     }
   }
   return composition;
@@ -757,9 +807,15 @@ export function parseOfficialContext(generatorMetadata, options = {}) {
   const breakdownSum = buckets.systemBase + buckets.toolDefs + buckets.tools + buckets.user
     + buckets.injected + buckets.skills + buckets.assistant
     + buckets.media + buckets.other;
-  const usedTokens = toInt(contextWindowMetadata?.estimatedTokensUsed)
+  const estimatedTokensUsed = toInt(contextWindowMetadata?.estimatedTokensUsed);
+  const actualContextTokens = usage.totalPromptTokens > 0
+    ? usage.totalBillableTokens
+    : 0;
+  const usedTokens = actualContextTokens
+    || estimatedTokensUsed
     || breakdownSum
-    || usage.totalPromptTokens;
+    || usage.outputTokens;
+  const latestOutputTokens = actualContextTokens > 0 ? usage.outputTokens : 0;
   const maxContextTokens = toInt(contextWindowMetadata?.maxContextTokens);
   const spec = getModelSpec(options.modelId || chatModel.model || '');
   const nativeContextWindow = Math.max(
@@ -774,6 +830,8 @@ export function parseOfficialContext(generatorMetadata, options = {}) {
     model: String(chatModel.model || ''),
     modelDisplayName: String(chatModel.modelDisplayName || ''),
     usedTokens,
+    estimatedTokensUsed,
+    latestOutputTokens,
     breakdownUsedTokens: breakdownSum,
     maxContextTokens,
     nativeContextWindow,
@@ -791,7 +849,7 @@ export function parseOfficialContext(generatorMetadata, options = {}) {
     chatSteps,
     sections: buildPromptSections(chatModel, sectionTokenMap),
     tools: buildToolDefinitions(chatModel, toolTokenMap),
-    composition: normalizeComposition(buckets, usedTokens),
+    composition: normalizeComposition(buckets, usedTokens, { latestOutputTokens }),
     updatedAt: Date.now(),
   };
 }
@@ -819,7 +877,9 @@ export function officialCompositionWithSplit(official, ratios) {
     buckets.tools -= moved;
     buckets.media += moved;
   }
-  return normalizeComposition(buckets, official.usedTokens);
+  return normalizeComposition(buckets, official.usedTokens, {
+    latestOutputTokens: official.latestOutputTokens || 0,
+  });
 }
 
 /**

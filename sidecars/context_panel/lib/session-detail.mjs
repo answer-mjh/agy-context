@@ -1431,6 +1431,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
             source: official.source,
             hasBreakdown: official.hasBreakdown,
             usedTokens: official.usedTokens,
+            estimatedTokensUsed: official.estimatedTokensUsed || 0,
             maxContextTokens: official.maxContextTokens,
             nativeContextWindow: official.nativeContextWindow,
             fixed: officialFixed,

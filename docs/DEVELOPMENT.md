@@ -30,7 +30,7 @@
 HTML 渲染方式（`router.mjs` `renderHtml`）：
 
 - 将 `web/index.html` 与白名单 CSS/JS 在服务端内联拼接并按 `viewMode`（`aux` / `sidebar`）缓存模板。
-- 每次响应注入最新 `window.__AGY_INIT_PREFS__`、`data-view="__AGY_VIEW_MODE__"` 与 `data-version="__AGY_VERSION__"`。
+- 每次响应注入最新 `window.__AGY_INIT_PREFS__`、`data-theme="__AGY_INIT_THEME__"`（`prefs.themeMode` 为 `light` / `dark` / `hc` 时直接 SSR 写入防闪烁，`auto` 时默认写入 `dark` 并由前端按宿主/系统接管）、`data-view="__AGY_VIEW_MODE__"` 与 `data-version="__AGY_VERSION__"`。
 - Standalone 下 `/preload.js` 返回空脚本；Sidecar 下由宿主提供注入脚本与 `window.sidecar`。
 
 ---
@@ -56,7 +56,7 @@ flowchart LR
 
 1. **L1 元数据（`lib/sqlite-meta.mjs`）**：通过 `node:sqlite` 以只读方式读取 `~/.gemini/antigravity/conversation_summaries.db` 的 `conversation_summaries` 表（含 `agent_name`、`parent_conversation_id`、`nesting_depth` 等）；不可用时平滑降级为基于 `transcript.jsonl` 的推导。
 2. **L2 增量投影（`lib/projection.mjs`）**：`ProjectionStore` 扫描 `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript.jsonl`，按文件 `mtimeMs + size` 与元数据变化（`metaChanged`）增量更新精简摘要，1.2 秒内节流重复扫描，删除已不存在的会话。
-   - 磁盘缓存路径：`resolveDataDir()` 下的 `projection-cache-v<CACHE_VERSION>-<live|local>.json`（当前 `CACHE_VERSION = 14`；区分有无语言服务环境）。
+   - 磁盘缓存路径：`resolveDataDir()` 下的 `projection-cache-v<CACHE_VERSION>-<live|local>.json`（当前 `CACHE_VERSION = 15`；区分有无语言服务环境）。
    - **重要约定**：凡修改投影结构或聚合产出字段，必须将 `CACHE_VERSION` 加 1，避免旧磁盘缓存污染。
 3. **L3 按需明细（`lib/session-detail.mjs`）**：优先读取 `transcript_full.jsonl`（不存在时回退 `transcript.jsonl`），流式解析完整步骤与正文，内存 LRU 保留最近 `MAX_LRU_SESSIONS = 4` 个会话并做 `inFlight` 并发去重。
 
@@ -78,6 +78,9 @@ flowchart LR
 
 ## 5. 计费与观测口径
 
+- **官方上下文快照与构成对齐（`lib/official-context.mjs`）**：
+  - `parseOfficialContext(...)`：主指标 `usedTokens` 优先取最后一轮真实 API `usage.totalBillableTokens`（当 `usage.totalPromptTokens > 0` 时，等于 `input + cacheRead + cacheCreation + output`，与 Antigravity 官方 UI 精确对齐），无有效 prompt usage 时依次回退 `estimatedTokensUsed` → `breakdownSum` → `usage.outputTokens`；同时保留原始 `estimatedTokensUsed` 与 `latestOutputTokens`。
+  - `normalizeComposition(...)` / `officialCompositionWithSplit(...)`：先把本轮 `latestOutputTokens` 计入 `assistant`，再按 `tokenBreakdown` 比例对十个分类桶等比缩放并用最大桶守恒补偿尾差，确保全桶非负整数且总和严格等于 `usedTokens`。
 - **统一观测与计费（`lib/observation.mjs`）**：
   - `resolveStepBilling(step, officialCall, fallbackModel)`：优先使用官方调用的 `inputTokens` / `cacheReadTokens` / `cacheCreationTokens` / `outputTokens`，计算 `totalPromptTokens`、`totalBillableTokens` 与估算费用。
   - `buildContextObservation(...)`：生成 Insights 卡片、会话概览与当前上下文仪表盘共用的只读观测对象（区分 `compactionLimit` 与 `nativeLimit`）。
@@ -147,13 +150,13 @@ flowchart LR
 
 | 文件 | 职责 |
 | --- | --- |
-| `web/index.html` | 最小骨架与占位符（`__INLINE_CSS__`、`__INLINE_JS__`、`__AGY_INIT_PREFS__`） |
-| `web/styles/theme.css` | 深色、浅色与高对比度（`data-theme="dark|light|hc"`）颜色/间距变量 |
-| `web/styles/app.css` | 全局布局、面板组件、配额条、会话家族副行等样式 |
+| `web/index.html` | 最小骨架与占位符（`__INLINE_CSS__`、`__INLINE_JS__`、`__AGY_INIT_THEME__`、`__AGY_INIT_PREFS__`） |
+| `web/styles/theme.css` | Linear / Vercel 风格三主题（`data-theme="dark|light|hc"`）语义色板、圆角、阴影与间距变量 |
+| `web/styles/app.css` | 全局布局、面板组件、配额条、440px 窄栏适配、会话家族副行等样式 |
 | `web/js/i18n.js` | 中英文案字典（`AGY.i18n`）与 Token/成本/耗时格式化函数 |
-| `web/js/host-bridge.js` | 宿主主题同步、会话切换监听、`apiFetch` 封装与全局悬浮提示（`AGY.bridge`） |
+| `web/js/host-bridge.js` | 4 档主题控制与宿主同步（`initThemeSync` / `setThemeMode` / `getThemeMode` / `getResolvedTheme` / `applyTheme`，非 `auto` 时忽略宿主 `theme-change`）、会话切换监听、`apiFetch` 封装与全局悬浮提示（`AGY.bridge`） |
 | `web/js/charts.js` | 7 日柱图、56 天热力图、甜甜圈图、时间线与 DNA 色带（`AGY.charts`） |
-| `web/js/main.js` | 全局 `appState`、页面切换、3 秒可见性门控轮询、手刷按钮与前端 `sessionCache`（LRU=4） |
+| `web/js/main.js` | 全局 `appState`、页面切换、顶栏主题快捷循环按钮（`auto → dark → light → hc`，Aux 窄栏收紧为纯图标）、3 秒可见性门控轮询、手刷按钮与前端 `sessionCache`（LRU=4） |
 | `web/js/views/insights.js` | 跨会话洞察页、配额条、版本芯片、7 日/热力图、排行榜与家族会话卡片 |
 | `web/js/views/fleet.js` | 多智能体编队拓扑、谱系树与任务协作时间线 |
 | `web/js/views/stats.js` | 单会话 8 格遥测统计卡（缓存命中率 / 速度折线 / 上下文用量 + 5 格活动卡）、当前上下文状态卡与观测来源标签 |
@@ -164,13 +167,13 @@ flowchart LR
 | `web/js/views/events.js` | 压缩检查点与模型/角色切换事件流 |
 | `web/js/views/files.js` | 文件读/写/搜/图操作统计 |
 | `web/js/views/commands.js` | 终端命令执行状态、耗时与高频程序统计 |
-| `web/js/views/settings.js` | 设置抽屉（语言、默认时间范围/排序、配额窗口/方向、`billingDay`、自动更新与代理） |
+| `web/js/views/settings.js` | 设置抽屉（语言、主题外观 4 档分段选择并与顶栏双向同步、默认时间范围/排序、配额窗口/方向、`billingDay`、自动更新与代理） |
 
 硬性前端约定：
 
 - **会话定位**：在 Aux 面板下，会话 ID 只能读取 `AGY.bridge.getHostConversationId()`（URL 参数、`window.sidecar.conversationId` 或宿主 `postMessage`），**严禁用 `sessions[0]` 兜底**，防止错乱展示其他会话。
 - **文案**：新增任何界面文案必须同时写入 `i18n.js` 的 `zh` 与 `en` 键。
-- **样式**：颜色、边框与圆角优先复用 `theme.css` 自定义属性，避免硬编码破坏浅色或高对比度主题。
+- **样式与主题**：颜色、边框、阴影与圆角优先复用 `theme.css` 自定义属性，避免硬编码破坏浅色或高对比度主题；主题切换统一经 `AGY.bridge.setThemeMode()` 驱动，不得绕过它直接改写 `body[data-theme]`。
 
 ---
 
@@ -180,7 +183,7 @@ flowchart LR
 
 配置通过临时文件 + `renameSync` 原子写入 `<dataDir>/prefs.json`，读取时经 `sanitizePrefs` 白名单兜底：
 
-- `lang`（`zh` \| `en`）、`insightsRange`（`today` \| `weekly_quota` \| `7d` \| `30d` \| `all`）、`insightsSort`（`recent` \| `tokens` \| `context` \| `cost`）
+- `lang`（`zh` \| `en`）、`themeMode`（`auto` \| `dark` \| `light` \| `hc`，默认 `auto`）、`insightsRange`（`today` \| `weekly_quota` \| `7d` \| `30d` \| `all`）、`insightsSort`（`recent` \| `tokens` \| `context` \| `cost`）
 - `timelineGranularity`（`step` \| `turn`）、`timelineMode`（`total` \| `delta` \| `overview`）、`browserBaseline`（`prev_turn` \| `prev_step`）
 - `fleetTab`（`show` \| `hide`）、`filesSort`（`ops` \| `changes` \| `name`）、`toolsSort`（`count` \| `tokens` \| `name`）
 - `quotaWindow`（`tightest` \| `5h` \| `7d`）、`quotaDirection`（`remaining` \| `used`）、`billingDay`（`0..31`）
@@ -229,12 +232,12 @@ node tests/verify.mjs
 ### `tests/verify.mjs` 覆盖范围
 
 - 更新器语义版本、SHA-256 校验、ZIP 安全边界、安装回滚与 304 缓存重算
-- 官方 `streamingDuration`、TTFT、缓存温度及 5 分钟 TTL / 失效归因
+- 官方 `streamingDuration`、TTFT、缓存温度、5 分钟 TTL / 失效归因，以及真实 API `usage` 与启发式估算对齐（含高估/低估/回退与十桶非负守恒）
 - 双窗口配额（`5h`/`7d`/`tightest`）、积分、续费日、45 分钟燃烧率与自然周解析
 - 统一观测对象、`resolveStepBilling`、模型定价比对与 `modelUsage`
 - `getOverview` 轻量载荷、严密隔离与跨页口径对齐（Insights vs Session）
-- `/api/step` 按需 `itemId`、后端检索 `?q=`、`omitSessions=1`、`rev` 短路与 HTML `__AGY_INIT_PREFS__` 注入
-- `/api/prefs` 读写、`ls-rpc` 与 `ProjectionStore` 并发去重、`listSessionsFast`
+- `/api/step` 按需 `itemId`、后端检索 `?q=`、`omitSessions=1`、`rev` 短路与 HTML `__AGY_INIT_PREFS__` / `data-theme` 首屏 SSR 注入
+- `/api/prefs` 读写（含 `themeMode` 白名单校验与非法值回退）、`ls-rpc` 与 `ProjectionStore` 并发去重、`listSessionsFast`
 - 子代理过滤 + 2 级嵌套家族汇总 + 家族排序 + 零 Token 丢失回归
 
 ### 新增隔离回归测试范式
@@ -259,7 +262,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-plugin.ps1
 
 ### 发版流程
 
-1. 同步更新版本号：`plugin.json` 的 `version`、各文档/前端兜底版本（如 `web/js/views/stats.js` 等，保持一致）及 `README.md` / `README.en.md` 更新日志。
+1. 同步更新版本号：`plugin.json`、`sidecars/context_panel/main.mjs`、`sidecars/context_panel/lib/router.mjs`、`sidecars/context_panel/web/js/views/stats.js` 保持一致，并更新 `README.md` / `README.en.md` 更新日志与 `docs/DEVELOPMENT.md`。
 2. 运行 `node tests/verify.mjs` 确认全部通过，并完成本地安装与宿主回归。
 3. 创建带注释标签并推送：`git tag -a vX.Y.Z -m "vX.Y.Z"` → `git push origin vX.Y.Z`。
 4. `.github/workflows/release.yml` 监听 `v*` 标签：自动校验 tag 与 `plugin.json` 版本一致，打包 `agy-context-<ver>.zip` 与 `SHA256SUMS.txt` 并发布 GitHub Release（注意先检查 GitHub Actions 运行状态再通知用户更新）。

@@ -11,6 +11,7 @@ import { createRouter, startStandaloneServer } from '../sidecars/context_panel/l
 import {
   classifyCacheStart,
   evaluateCallSpeed,
+  officialCompositionWithSplit,
   parseDurationMs,
   parseOfficialContext,
 } from '../sidecars/context_panel/lib/official-context.mjs';
@@ -338,6 +339,135 @@ async function run() {
   assert.equal(postCompactAnalyzed.observation?.tokenSourceReason, 'post_compaction_estimate');
   assert.equal(postCompactAnalyzed.observation?.usedTokens, postCompactAnalyzed.currentContext.composition.total);
   console.log(`[verify] Post-compaction context reset OK: ${postCompactAnalyzed.currentContext.composition.total} tokens`);
+
+  // 0b-1b. Official context alignment (actual usage vs heuristic estimate)
+  const COMP_KEYS = [
+    'systemBase', 'toolDefs', 'tools', 'user', 'injected',
+    'skills', 'assistant', 'thinking', 'media', 'other',
+  ];
+  const assertCompositionConserved = (comp, expectedTotal, label) => {
+    assert.equal(comp.total, expectedTotal, `${label}: total mismatch`);
+    let sum = 0;
+    for (const k of COMP_KEYS) {
+      assert.ok(Number.isInteger(comp[k]) && comp[k] >= 0, `${label}: bucket ${k} invalid (${comp[k]})`);
+      sum += comp[k];
+    }
+    assert.equal(sum, expectedTotal, `${label}: 10-bucket sum (${sum}) !== total (${expectedTotal})`);
+  };
+
+  // Case 1: Actual usage > heuristic estimate (including latest outputTokens)
+  const alignHigh = parseOfficialContext([
+    {
+      stepIndices: [267],
+      chatModel: {
+        model: 'claude-opus-4-6',
+        usage: { inputTokens: '3489', cacheReadTokens: '99925', outputTokens: '2400' },
+        chatStartMetadata: {
+          contextWindowMetadata: {
+            estimatedTokensUsed: 98653,
+            maxContextTokens: 512000,
+            tokenBreakdown: {
+              groups: [
+                { type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 12000 },
+                { type: 'TOKEN_TYPE_TOOLS', numTokens: 18000 },
+                { type: 'TOKEN_TYPE_SKILLS', numTokens: 6500 },
+                { type: 'TOKEN_TYPE_RULES', numTokens: 8153 },
+                {
+                  type: 'TOKEN_TYPE_CHAT_MESSAGES',
+                  numTokens: 54000,
+                  children: [
+                    { name: '0: USER_INPUT', numTokens: 10000 },
+                    { name: '1: PLANNER_RESPONSE', numTokens: 20000 },
+                    { name: '2: TOOL_RESULT', numTokens: 24000 },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  ]);
+  assert.equal(alignHigh.usedTokens, 105814);
+  assert.equal(alignHigh.estimatedTokensUsed, 98653);
+  assert.equal(alignHigh.latestOutputTokens, 2400);
+  assertCompositionConserved(alignHigh.composition, 105814, 'alignHigh');
+  const alignHighSplit = officialCompositionWithSplit(alignHigh, { media: 0 });
+  assertCompositionConserved(alignHighSplit, 105814, 'alignHighSplit');
+
+  // Case 2: Actual usage significantly lower than heuristic estimate (proportional scaling, no zeroed injected / negative buckets)
+  const alignLow = parseOfficialContext([
+    {
+      stepIndices: [12],
+      chatModel: {
+        model: 'claude-opus-4-6',
+        usage: { inputTokens: '2000', cacheReadTokens: '25790', outputTokens: '410' },
+        chatStartMetadata: {
+          contextWindowMetadata: {
+            estimatedTokensUsed: 35814,
+            maxContextTokens: 512000,
+            tokenBreakdown: {
+              groups: [
+                { type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 3491 },
+                { type: 'TOKEN_TYPE_TOOLS', numTokens: 11433 },
+                { type: 'TOKEN_TYPE_SKILLS', numTokens: 5499 },
+                { type: 'TOKEN_TYPE_RULES', numTokens: 7490 },
+                {
+                  type: 'TOKEN_TYPE_CHAT_MESSAGES',
+                  numTokens: 7901,
+                  children: [
+                    { name: '0: USER_INPUT', numTokens: 2500 },
+                    { name: '1: PLANNER_RESPONSE', numTokens: 3401 },
+                    { name: '2: TOOL_RESULT', numTokens: 2000 },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  ]);
+  assert.equal(alignLow.usedTokens, 28200);
+  assert.equal(alignLow.estimatedTokensUsed, 35814);
+  assert.ok(alignLow.composition.injected > 0, `alignLow.composition.injected should remain > 0, got ${alignLow.composition.injected}`);
+  assertCompositionConserved(alignLow.composition, 28200, 'alignLow');
+
+  // Case 3: No prompt usage -> fallback to estimatedTokensUsed
+  const alignFallback = parseOfficialContext([
+    {
+      stepIndices: [1],
+      chatModel: {
+        model: 'claude-opus-4-6',
+        usage: {},
+        chatStartMetadata: {
+          contextWindowMetadata: {
+            estimatedTokensUsed: 42000,
+            maxContextTokens: 512000,
+            tokenBreakdown: {
+              groups: [
+                { type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 10000 },
+                { type: 'TOKEN_TYPE_TOOLS', numTokens: 15000 },
+                { type: 'TOKEN_TYPE_RULES', numTokens: 7000 },
+                {
+                  type: 'TOKEN_TYPE_CHAT_MESSAGES',
+                  numTokens: 10000,
+                  children: [
+                    { name: '0: USER_INPUT', numTokens: 4000 },
+                    { name: '1: PLANNER_RESPONSE', numTokens: 6000 },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  ]);
+  assert.equal(alignFallback.usedTokens, 42000);
+  assert.equal(alignFallback.latestOutputTokens, 0);
+  assertCompositionConserved(alignFallback.composition, 42000, 'alignFallback');
+  console.log('[verify] Official context alignment (actual usage vs heuristic estimate) OK');
 
   // 0b-2. Unified observation & shared step billing unit tests
   const obsMeasuredBd = buildContextObservation({

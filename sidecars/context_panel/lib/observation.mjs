@@ -67,7 +67,7 @@ export function buildContextObservation({
   } else if (official?.hasBreakdown && (Number(official.usedTokens) || 0) > 0) {
     tokenSource = 'measured';
     tokenSourceReason = 'official_breakdown';
-  } else if ((Number(official?.usage?.totalPromptTokens) || 0) > 0) {
+  } else if ((Number(official?.usage?.totalBillableTokens) || Number(official?.usage?.totalPromptTokens) || 0) > 0) {
     tokenSource = 'measured';
     tokenSourceReason = 'official_usage';
   } else if (cleanUsed > 0) {
