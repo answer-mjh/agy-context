@@ -88,6 +88,20 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 - `Context Insights` → cross-session cost, rankings, and session cards
 - `Fleet` → parent/child agents, collaboration swimlanes, delegation reports
 
+## Metrics Glossary
+
+- **Output Speed: Decode vs E2E**
+  - **Decode**: pure streaming generation speed after the first token arrives (`outputTokens / streamingDuration`, **excluding TTFT**), reflecting raw model generation throughput. In Decode mode, the Context Stats Output Speed tile highlights the latest valid call alongside the session weighted average.
+  - **E2E (End-to-End)**: wall-clock perceived throughput (`outputTokens / (TTFT + streamingDuration)`, **including Time To First Token**). Long prompts, cache misses, or server queuing raise TTFT and pull E2E noticeably below Decode.
+  - **Short-sample guard (`—`)**: single calls with `< 16` output tokens or `< 300ms` duration are suppressed as `—` in Recent Calls to prevent noisy spikes.
+- **Cache Hit Rate, Temperature & 5m TTL**
+  - Computed as `cacheRead / (input + cacheRead + cacheCreation)` across planned calls (excluding `/compact` checkpoint calls).
+  - Temperature tiers: `< 10%` **Cold**, `10%–70%` **Partial**, `≥ 70%` **Warm**.
+  - Same-model idle gaps trigger a **TTL warning** at `180s` and **TTL expired** at `300s` (5 minutes), with deterministic miss-cause attribution (`first_turn`, `compaction`, `model_switch`, `ttl_expired`, `ttl_warning`, `other`).
+- **Context Usage, Dual Baselines & Post-`/compact` Window**
+  - Active turns use the latest real API `usage` (`input + cacheRead + cacheCreation + output`), matching Antigravity's official display across both the **effective compaction limit** (e.g., `512K`) and the **native context window** (e.g., `1M`).
+  - Right after `/compact` and before the next model request fires, no new API usage exists yet; the panel temporarily shows a `post_compaction_estimate` (`fixed sections + summary estimate`), which may differ slightly from the host UI until the next turn completes.
+
 ## Changelog
 
 ### v0.1.8

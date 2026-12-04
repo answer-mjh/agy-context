@@ -39,7 +39,7 @@ HTML 渲染方式（`router.mjs` `renderHtml`）：
 
 ```mermaid
 flowchart LR
-  DB["conversation_summaries.db (L1 元数据)"] --> Proj["ProjectionStore (L2 增量缓存 v14)"]
+  DB["conversation_summaries.db (L1 元数据)"] --> Proj["ProjectionStore (L2 增量缓存 v15)"]
   T["transcript.jsonl"] --> Proj
   TF["transcript_full.jsonl / transcript.jsonl"] --> Detail["SessionDetailStore (L3 LRU=4)"]
   LS["Antigravity 语言服务 (Connect-RPC)"] --> Detail
@@ -88,6 +88,17 @@ flowchart LR
 - **模型目录与计价（`lib/pricing.mjs`）**：
   - 所有模型定义集中在 `FAMILY_SPECS` 与别名解析 `resolveModelMeta`。
   - 新增或调整模型时，需同时核对 `baseLabel`、`quotaPool`（`gemini` / `premium` / `other`）、`contextWindow`、`maxOutput` 与 `pricing(atMs)`（按时间分段单价）。
+
+### 核心指标口径与阈值
+
+| 指标 | 计算公式 / 口径 | 门控与阈值 | 源码位置 |
+| --- | --- | --- | --- |
+| **解码速度（Decode）** | `outputTokens / (streamingDuration / 1000)`，**不含 TTFT**，衡量吐出首字后的纯流式生成速率。Context Stats 顶部「输出速度」卡在解码模式下主值优先显示最近一次有效调用速度（`latestOutputTokensPerSec`），副文附带会话加权均值（`outputTokensPerSec`）。 | 单次调用展示（`evaluateCallSpeed`）：`outputTokens < 16` 或耗时 `< 300ms` 视为短样本毛刺，Calls 表隐藏显示为 `—`。<br>会话级聚合：`effectiveStreamMs >= 50ms` 且 `effectiveStreamOut >= 2` 才采用纯流式口径，否则回退端到端估算。 | `lib/official-context.mjs`（`evaluateCallSpeed`、`extractTimingTelemetry`）、`lib/session-detail.mjs`、`web/js/views/stats.js` |
+| **E2E 速度（端到端）** | 单次：`outputTokens / ((TTFT + streamingDuration) / 1000)`；会话汇总：`totalOutputTokens / (totalModelDurationMs / 1000)`，**包含首字等待时间 TTFT**，反映真实体感吞吐。 | 单次调用同样受短样本门控（`outputTokens < 16` 或 `callTotalMs < 300ms` 显示 `—`）；长上下文或缓存冷启动导致 TTFT 升高时，E2E 会明显低于解码速度。 | `lib/official-context.mjs`、`lib/session-detail.mjs`、`web/js/views/calls.js` |
+| **首字延迟（TTFT）** | 语言服务 `chatModel.timeToFirstToken`（请求发出到首个输出 token 到达的等待耗时）；会话均值为有效 TTFT 样本的算术平均。 | 仅统计 `ttft > 0` 的样本。 | `lib/official-context.mjs`、`lib/session-detail.mjs` |
+| **缓存命中率与温度** | `cacheReadTokens / (inputTokens + cacheReadTokens + cacheCreationTokens)`；默认按计划调用（`PLANNER_RESPONSE`）统计，排除 `CHECKPOINT` 压缩调用，悬浮提示另行展示压缩与合计口径。 | `classifyCacheStart` 温度分级：`< 10%` 冷启动（`cold`）、`10% ~ < 70%` 部分命中（`partial`）、`>= 70%` 热缓存（`warm`）。 | `lib/official-context.mjs`（`classifyCacheStart`、`extractCacheTelemetry`） |
+| **5 分钟 TTL 与失效归因** | 计算同模型连续调用的空闲间隔 `idleGapSec`；当某次调用为 `cold` / `partial` 或发生冷切换时判定失配根因。 | TTL 状态：`first`（首次）、`fresh`（`< 180s`）、`warning`（`>= 180s`）、`expired`（`>= 300s`）。<br>归因优先级：`first_turn` > `compaction` > `model_switch` > `ttl_expired` > `ttl_warning` > `other`。 | `lib/observation.mjs`（`annotateCacheDiagnostics`） |
+| **上下文用量与观测来源** | 双基准对比：`compactionLimit`（有效压缩上限，如 `512K`）与 `nativeLimit`（模型原生窗口，如 `1M`）。常规回合取最新 API `usage.totalBillableTokens`；`/compact` 刚结束且尚未发起下一轮调用时，以 `officialFixedTotal + 摘要本地估算` 做临时展示。 | `tokenSource` / `tokenSourceReason`：`measured`（`official_breakdown`、`official_usage`）、`estimated`（`post_compaction_estimate`、`transcript_estimate`）、`unavailable`（`no_data`）。`/compact` 空窗期可能与官方 UI 存在数千 token 短暂估算差，发起下一轮请求后立即以真实 API `usage` 对齐。 | `lib/official-context.mjs`、`lib/observation.mjs`（`buildContextObservation`）、`lib/session-detail.mjs` |
 
 ---
 
