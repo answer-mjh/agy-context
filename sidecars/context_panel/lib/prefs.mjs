@@ -19,6 +19,11 @@ export const DEFAULT_PREFS = Object.freeze({
   autoCheckUpdates: true,
   updateProxy: '',
   lastUpdateCheck: null,
+  nativeHudEnabled: false,
+  nativeHudShowContext: true,
+  nativeHudShowQuota: true,
+  nativeHudShowSpeed: true,
+  nativeHudShowGit: true,
 });
 
 const ALLOWED_ENUMS = {
@@ -93,6 +98,11 @@ export function sanitizePrefs(raw) {
   if (raw.autoCheckUpdates === false) next.autoCheckUpdates = false;
   next.updateProxy = sanitizeProxy(raw.updateProxy);
   next.lastUpdateCheck = sanitizeLastUpdateCheck(raw.lastUpdateCheck);
+  if (raw.nativeHudEnabled === true) next.nativeHudEnabled = true;
+  if (raw.nativeHudShowContext === false) next.nativeHudShowContext = false;
+  if (raw.nativeHudShowQuota === false) next.nativeHudShowQuota = false;
+  if (raw.nativeHudShowSpeed === false) next.nativeHudShowSpeed = false;
+  if (raw.nativeHudShowGit === false) next.nativeHudShowGit = false;
   return next;
 }
 

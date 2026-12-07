@@ -8,6 +8,10 @@ import { deflateRawSync } from 'node:zlib';
 import { clearLsCache, getGeneratorMetadata, getUserQuotaSummary, getUserStatus } from '../sidecars/context_panel/lib/ls-rpc.mjs';
 import { ProjectionStore } from '../sidecars/context_panel/lib/projection.mjs';
 import { createRouter, startStandaloneServer } from '../sidecars/context_panel/lib/router.mjs';
+import { clearGitBranchCache, resolveGitBranch } from '../sidecars/context_panel/lib/git-branch.mjs';
+import { buildHudSnapshot } from '../sidecars/context_panel/lib/hud-snapshot.mjs';
+import { buildManualLaunchCommand, isAntigravityMainTarget, readDevToolsPort, resolveDevToolsPortFile } from '../sidecars/context_panel/lib/cdp-client.mjs';
+import { HUD_BINDING_NAME, createNativeHudHost } from '../sidecars/context_panel/lib/native-hud-host.mjs';
 import {
   classifyCacheStart,
   evaluateCallSpeed,
@@ -1489,6 +1493,295 @@ async function run() {
       if (prevDataDirSub === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
       else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevDataDirSub;
       rmSync(subRootDir, { recursive: true, force: true });
+    }
+
+    // 8. TASK-04: git-branch (normal repo, worktree, detached HEAD, non-git)
+    {
+      clearGitBranchCache();
+      const gitTmp = mkdtempSync(join(tmpdir(), 'agy-git-branch-'));
+      try {
+        const normalRepo = join(gitTmp, 'normal-repo');
+        const nestedDir = join(normalRepo, 'a', 'b', 'c');
+        mkdirSync(join(normalRepo, '.git'), { recursive: true });
+        mkdirSync(nestedDir, { recursive: true });
+        writeFileSync(join(normalRepo, '.git', 'HEAD'), 'ref: refs/heads/feat/hud-test\n', 'utf8');
+        const resNormal = resolveGitBranch(nestedDir, { force: true });
+        assert.equal(resNormal.available, true);
+        assert.equal(resNormal.branch, 'feat/hud-test');
+        assert.equal(resNormal.detached, false);
+        assert.equal(resNormal.repoRoot, normalRepo);
+
+        const wtMeta = join(gitTmp, 'wt-meta');
+        const wtDir = join(gitTmp, 'wt-work');
+        mkdirSync(wtMeta, { recursive: true });
+        mkdirSync(wtDir, { recursive: true });
+        writeFileSync(join(wtMeta, 'HEAD'), 'ref: refs/heads/worktree-branch\n', 'utf8');
+        writeFileSync(join(wtDir, '.git'), 'gitdir: ../wt-meta\n', 'utf8');
+        const resWt = resolveGitBranch(wtDir, { force: true });
+        assert.equal(resWt.available, true);
+        assert.equal(resWt.branch, 'worktree-branch');
+        assert.equal(resWt.detached, false);
+
+        const detachedRepo = join(gitTmp, 'detached-repo');
+        mkdirSync(join(detachedRepo, '.git'), { recursive: true });
+        writeFileSync(join(detachedRepo, '.git', 'HEAD'), 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678\n', 'utf8');
+        const resDetached = resolveGitBranch(detachedRepo, { force: true });
+        assert.equal(resDetached.available, true);
+        assert.equal(resDetached.branch, 'a1b2c3d');
+        assert.equal(resDetached.detached, true);
+
+        const plainDir = join(gitTmp, 'plain-dir');
+        mkdirSync(plainDir, { recursive: true });
+        const resPlain = resolveGitBranch(plainDir, { force: true });
+        assert.equal(resPlain.available, false);
+        assert.equal(resPlain.branch, '');
+      } finally {
+        clearGitBranchCache();
+        rmSync(gitTmp, { recursive: true, force: true });
+      }
+      console.log('[verify] TASK-04 git-branch OK');
+    }
+
+    // 9. TASK-04: prefs nativeHud* validation & POST/GET persistence
+    {
+      assert.equal(DEFAULT_PREFS.nativeHudEnabled, false);
+      assert.equal(DEFAULT_PREFS.nativeHudShowContext, true);
+      assert.equal(DEFAULT_PREFS.nativeHudShowQuota, true);
+      assert.equal(DEFAULT_PREFS.nativeHudShowSpeed, true);
+      assert.equal(DEFAULT_PREFS.nativeHudShowGit, true);
+      const bad = sanitizePrefs({ nativeHudEnabled: 'yes', nativeHudShowContext: 0, nativeHudShowQuota: 'false', nativeHudShowSpeed: null, nativeHudShowGit: 'no' });
+      assert.equal(bad.nativeHudEnabled, false);
+      assert.equal(bad.nativeHudShowContext, true);
+      assert.equal(bad.nativeHudShowQuota, true);
+      assert.equal(bad.nativeHudShowSpeed, true);
+      assert.equal(bad.nativeHudShowGit, true);
+
+      const prefsTmp = mkdtempSync(join(tmpdir(), 'agy-hud-prefs-'));
+      const prevDataDir = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      let prefsServer = null;
+      try {
+        process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prefsTmp;
+        const prefsRouter = createRouter({ version: '0.1.8' });
+        prefsServer = await startStandaloneServer(prefsRouter, { port: 0, host: '127.0.0.1' });
+        const postRes = await fetch(`${prefsServer.url}/api/prefs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nativeHudEnabled: true, nativeHudShowGit: false }),
+        });
+        assert.equal(postRes.status, 200);
+        const postBody = await postRes.json();
+        assert.equal(postBody.nativeHudEnabled, true);
+        assert.equal(postBody.nativeHudShowGit, false);
+        const getBody = await (await fetch(`${prefsServer.url}/api/prefs`)).json();
+        assert.equal(getBody.nativeHudEnabled, true);
+        assert.equal(getBody.nativeHudShowGit, false);
+        const statusBody = await (await fetch(`${prefsServer.url}/api/native-hud/status`)).json();
+        assert.equal(statusBody.status, 'disabled');
+        const reconRes = await fetch(`${prefsServer.url}/api/native-hud/reconnect`, { method: 'POST' });
+        assert.equal(reconRes.status, 200);
+        const reconBody = await reconRes.json();
+        assert.equal(reconBody.status, 'disabled', 'unstarted standalone reconnect must stay disabled');
+        assert.equal(reconBody.attachedCount, 0);
+      } finally {
+        if (prefsServer) await prefsServer.close();
+        if (prevDataDir === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+        else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevDataDir;
+        rmSync(prefsTmp, { recursive: true, force: true });
+      }
+      console.log('[verify] TASK-04 prefs OK');
+    }
+
+    // 10. TASK-04: hud-snapshot & /api/hud isolation + rev short-circuit
+    {
+      const hudTmp = mkdtempSync(join(tmpdir(), 'agy-hud-api-'));
+      const prevAgyDir = process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+      const prevDataDir = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      let hudServer = null;
+      try {
+        const agyDir = join(hudTmp, 'agy');
+        const brainDir = join(agyDir, 'brain');
+        const dataDir = join(hudTmp, 'data');
+        const wsDir = join(hudTmp, 'demo-ws');
+        mkdirSync(brainDir, { recursive: true });
+        mkdirSync(dataDir, { recursive: true });
+        mkdirSync(join(wsDir, '.git'), { recursive: true });
+        writeFileSync(join(wsDir, '.git', 'HEAD'), 'ref: refs/heads/hud/demo\n', 'utf8');
+
+        const convId = 'conv-test-hud-1';
+        const nowIso = new Date().toISOString();
+        const wsUri = `file:///${wsDir.replace(/\\/g, '/')}`;
+        const db = new DatabaseSync(join(agyDir, 'conversation_summaries.db'));
+        db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, last_modified_time TEXT, workspace_uris TEXT, status TEXT, project_id TEXT, agent_name TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, last_user_input_time TEXT);');
+        db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+          convId, 'HUD Test Session', '', 2, nowIso, wsUri, 'CASCADE_RUN_STATUS_IDLE', 'demo-ws', '', '', 0, nowIso
+        );
+        db.close();
+
+        const logDir = join(brainDir, convId, '.system_generated', 'logs');
+        mkdirSync(logDir, { recursive: true });
+        writeFileSync(
+          join(logDir, 'transcript.jsonl'),
+          [
+            JSON.stringify({ step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: nowIso, content: 'hello hud' }),
+            JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: nowIso, model: 'gemini-4-neon-high', input_tokens: 1200, cache_read_tokens: 800, output_tokens: 250, duration_ms: 1500, content: 'hud reply', tool_calls: [] }),
+          ].join('\n') + '\n',
+          'utf8'
+        );
+
+        process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = agyDir;
+        process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = dataDir;
+        const hudRouter = createRouter({ version: '0.1.8' });
+        hudServer = await startStandaloneServer(hudRouter, { port: 0, host: '127.0.0.1' });
+
+        const emptyBody = await (await fetch(`${hudServer.url}/api/hud`)).json();
+        assert.equal(emptyBody.hasSession, false);
+        assert.equal(emptyBody.reason, 'missing_conversation_id');
+        assert.equal(emptyBody.context, null);
+
+        const fullBody = await (await fetch(`${hudServer.url}/api/hud?id=${encodeURIComponent(convId)}`)).json();
+        assert.equal(fullBody.hasSession, true);
+        assert.equal(fullBody.conversationId, convId);
+        assert.ok(fullBody.context && fullBody.context.compactionLimit > 0);
+        assert.ok(fullBody.speed && typeof fullBody.speed.avgDecodeTps === 'number');
+        assert.equal(fullBody.git.available, true);
+        assert.equal(fullBody.git.branch, 'hud/demo');
+        assert.equal(fullBody.rev.length, 16);
+
+        const unchangedBody = await (await fetch(`${hudServer.url}/api/hud?id=${encodeURIComponent(convId)}&rev=${encodeURIComponent(fullBody.rev)}`)).json();
+        assert.deepEqual(unchangedBody, { unchanged: true, rev: fullBody.rev });
+
+        // Direct buildHudSnapshot with live-like quota + runway ticks must preserve stable rev across 25ms
+        const liveTracker = new QuotaRunwayTracker();
+        const reset5hIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+        const reset7dIso = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+        const mockLiveQuota = async () => ({
+          groups: [{
+            pool: 'gemini',
+            displayName: 'Gemini',
+            fiveHour: { remainingFraction: 0.82, resetTime: reset5hIso },
+            weekly: { remainingFraction: 0.65, resetTime: reset7dIso },
+          }],
+        });
+        const mockProjStore = { runwayTracker: liveTracker, listSessionsFast: async () => [] };
+        const snap1 = await buildHudSnapshot({
+          conversationId: '',
+          projectionStore: mockProjStore,
+          getQuotaSummary: mockLiveQuota,
+          getStatus: async () => null,
+        });
+        await new Promise(r => setTimeout(r, 25));
+        const snap2 = await buildHudSnapshot({
+          conversationId: '',
+          projectionStore: mockProjStore,
+          getQuotaSummary: mockLiveQuota,
+          getStatus: async () => null,
+        });
+        assert.ok(snap1.quota.pools[0]?.window5h?.runway, 'runway must be present in online quota snapshot');
+        assert.equal(snap2.rev, snap1.rev, 'runway spanMs/timeToResetMs ticks must not bust rev');
+      } finally {
+        if (hudServer) await hudServer.close();
+        if (prevAgyDir === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+        else process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = prevAgyDir;
+        if (prevDataDir === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+        else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevDataDir;
+        clearGitBranchCache();
+        rmSync(hudTmp, { recursive: true, force: true });
+      }
+      console.log('[verify] TASK-04 /api/hud OK');
+    }
+
+    // 11. TASK-04: cdp-client port parsing & target filtering
+    {
+      const cdpTmp = mkdtempSync(join(tmpdir(), 'agy-cdp-test-'));
+      try {
+        const validFile = join(cdpTmp, 'DevToolsActivePort');
+        writeFileSync(validFile, '9222\n/devtools/browser/abc\n', 'utf8');
+        assert.equal(readDevToolsPort(validFile), 9222);
+        const badFile = join(cdpTmp, 'BadPort');
+        writeFileSync(badFile, '70000\n', 'utf8');
+        assert.equal(readDevToolsPort(badFile), null);
+        assert.equal(readDevToolsPort(join(cdpTmp, 'Missing')), null);
+        assert.equal(resolveDevToolsPortFile({ env: { AGY_CONTEXT_CDP_PORT_FILE: validFile } }), validFile);
+        assert.ok(buildManualLaunchCommand({ platform: 'win32' }).includes('--remote-debugging-port=0'));
+        assert.equal(isAntigravityMainTarget({ type: 'page', url: 'https://127.0.0.1:12345/c/abc', title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }), true);
+        assert.equal(isAntigravityMainTarget({ type: 'page', url: 'https://127.0.0.1:12345/swarm', title: 'Swarm', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/2' }), false);
+        assert.equal(isAntigravityMainTarget({ type: 'page', url: 'https://example.com/c/abc', title: 'Remote', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/3' }), false);
+        assert.equal(isAntigravityMainTarget({ type: 'background_page', url: 'https://127.0.0.1:12345/c/abc', title: 'BG', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/4' }), false);
+      } finally {
+        rmSync(cdpTmp, { recursive: true, force: true });
+      }
+      console.log('[verify] TASK-04 cdp-client OK');
+    }
+
+    // 12. TASK-04: native-hud-host lifecycle with mock CDP
+    {
+      let mockPrefs = { lang: 'zh', themeMode: 'dark', nativeHudEnabled: false, nativeHudShowContext: true, nativeHudShowQuota: true, nativeHudShowSpeed: true, nativeHudShowGit: true };
+      let mockPort = null;
+      let discoverCalls = 0;
+      let connectCalls = 0;
+      const sentCalls = [];
+      let bindingHandler = null;
+      let mockOpen = true;
+      let closeCalled = false;
+      const mockClient = {
+        async send(method, params = {}) { sentCalls.push({ method, params }); return {}; },
+        onEvent(method, fn) { if (method === 'Runtime.bindingCalled') bindingHandler = fn; return () => {}; },
+        onClose() { return () => {}; },
+        close() { mockOpen = false; closeCalled = true; },
+        isOpen() { return mockOpen; },
+      };
+      const fakeSnap = { conversationId: 'conv-1', hasSession: true, context: { usedTokens: 1200, compactionLimit: 200000, usagePct: 0.6 }, quota: { available: false, pools: [], activePool: 'gemini' }, speed: { avgDecodeTps: 42 }, git: { available: true, branch: 'main', detached: false, workspaceName: 'demo' }, rev: '0123456789abcdef', updatedAt: Date.now() };
+      const host = createNativeHudHost({
+        version: '0.1.8',
+        portFile: 'mock-port-file',
+        platform: 'win32',
+        pollIntervalMs: 60000,
+        getPrefs: () => mockPrefs,
+        getHudSnapshot: async ({ conversationId }) => ({ ...fakeSnap, conversationId }),
+        readPort: () => mockPort,
+        discoverTargets: async () => { discoverCalls++; return [{ id: 'target-1', type: 'page', title: 'Antigravity', url: 'https://127.0.0.1:12345/c/conv-1', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/target-1' }]; },
+        connectTarget: async () => { connectCalls++; mockOpen = true; closeCalled = false; return mockClient; },
+      });
+
+      host.start();
+      assert.equal(host.getStatus().status, 'disabled');
+      assert.equal(discoverCalls, 0);
+      assert.equal(connectCalls, 0);
+
+      mockPrefs = { ...mockPrefs, nativeHudEnabled: true };
+      const missingStatus = await host.syncPrefs(mockPrefs);
+      assert.equal(missingStatus.status, 'port_missing');
+      assert.ok(missingStatus.manualLaunchCmd.includes('--remote-debugging-port=0'));
+
+      mockPort = 9222;
+      const connectedStatus = await host.reconnect();
+      assert.equal(connectedStatus.status, 'connected');
+      assert.equal(connectedStatus.attachedCount, 1);
+      assert.ok(sentCalls.some(c => c.method === 'Runtime.addBinding' && c.params?.name === HUD_BINDING_NAME));
+      assert.ok(sentCalls.some(c => c.method === 'Runtime.evaluate' && String(c.params?.expression).includes('__agyContextHud')));
+
+      const beforeR1 = sentCalls.length;
+      bindingHandler({ name: HUD_BINDING_NAME, payload: JSON.stringify({ type: 'requestSnapshot', requestId: 'r1', conversationId: 'conv-1' }) });
+      await new Promise(r => setTimeout(r, 20));
+      const r1 = sentCalls.slice(beforeR1).find(c => c.method === 'Runtime.evaluate' && String(c.params?.expression).includes('"requestId":"r1"'));
+      assert.ok(r1 && r1.params.expression.includes('"unchanged":false') && r1.params.expression.includes(`"rev":"${fakeSnap.rev}"`));
+
+      const beforeR2 = sentCalls.length;
+      bindingHandler({ name: HUD_BINDING_NAME, payload: JSON.stringify({ type: 'requestSnapshot', requestId: 'r2', conversationId: 'conv-1', rev: fakeSnap.rev }) });
+      await new Promise(r => setTimeout(r, 20));
+      const r2 = sentCalls.slice(beforeR2).find(c => c.method === 'Runtime.evaluate' && String(c.params?.expression).includes('"requestId":"r2"'));
+      assert.ok(r2 && r2.params.expression.includes('"unchanged":true'));
+
+      const beforeOff = sentCalls.length;
+      mockPrefs = { ...mockPrefs, nativeHudEnabled: false };
+      const offStatus = await host.syncPrefs(mockPrefs);
+      assert.equal(offStatus.status, 'disabled');
+      assert.equal(offStatus.attachedCount, 0);
+      assert.equal(closeCalled, true);
+      assert.ok(sentCalls.slice(beforeOff).some(c => c.method === 'Runtime.evaluate' && String(c.params?.expression).includes('dispose')));
+
+      await host.stop();
+      console.log('[verify] TASK-04 native-hud-host lifecycle OK');
     }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');

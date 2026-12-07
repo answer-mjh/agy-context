@@ -4,6 +4,8 @@ import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
 import { isPathInside, resolveBrainDir, SIDECAR_ROOT } from './env.mjs';
 import { FleetStore } from './fleet.mjs';
+import { buildHudSnapshot } from './hud-snapshot.mjs';
+import { createNativeHudHost } from './native-hud-host.mjs';
 import { loadPrefs, savePrefs } from './prefs.mjs';
 import { ProjectionStore } from './projection.mjs';
 import { SessionDetailStore } from './session-detail.mjs';
@@ -61,12 +63,26 @@ function normalizeQuery(raw) {
   return out;
 }
 
-export function createRouter({ version = '0.1.8', pluginRoot } = {}) {
+export function createRouter({ version = '0.1.8', pluginRoot, nativeHudOptions } = {}) {
   const projectionStore = new ProjectionStore();
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);
   const htmlTemplateCache = new Map();
   const updater = createUpdater({ currentVersion: version, pluginRoot });
+  const nativeHudHost = createNativeHudHost({
+    version,
+    getHudSnapshot: ({ conversationId = '', force = false } = {}) =>
+      buildHudSnapshot({
+        conversationId,
+        projectionStore,
+        detailStore,
+        prefs: loadPrefs(),
+        force,
+      }),
+    getPrefs: loadPrefs,
+    savePrefs,
+    ...(nativeHudOptions || {}),
+  });
 
   function renderHtml(viewMode) {
     let template = htmlTemplateCache.get(viewMode);
@@ -402,7 +418,50 @@ export function createRouter({ version = '0.1.8', pluginRoot } = {}) {
 
   function handleSavePrefs(payload) {
     const saved = savePrefs(payload);
+    void nativeHudHost.syncPrefs(saved).catch(() => {});
     return { status: 200, body: saved };
+  }
+
+  async function handleHud(rawQuery) {
+    const q = normalizeQuery(rawQuery);
+    const force = q.force === '1' || q.force === 'true';
+    const convId = (q.id || '').trim();
+    const snap = await buildHudSnapshot({
+      conversationId: convId,
+      projectionStore,
+      detailStore,
+      prefs: loadPrefs(),
+      force,
+    });
+    if (!force && q.rev && q.rev === snap.rev) {
+      return {
+        status: 200,
+        body: { unchanged: true, rev: snap.rev },
+        headers: { 'Cache-Control': 'no-cache' },
+      };
+    }
+    return {
+      status: 200,
+      body: snap,
+      headers: { 'Cache-Control': 'no-cache' },
+    };
+  }
+
+  function handleNativeHudStatus() {
+    return {
+      status: 200,
+      body: nativeHudHost.getStatus(),
+      headers: { 'Cache-Control': 'no-store' },
+    };
+  }
+
+  async function handleNativeHudReconnect() {
+    const status = await nativeHudHost.reconnect();
+    return {
+      status: 200,
+      body: status,
+      headers: { 'Cache-Control': 'no-store' },
+    };
   }
 
   function handleUpdateStatus() {
@@ -460,6 +519,12 @@ export function createRouter({ version = '0.1.8', pluginRoot } = {}) {
     handleUpdateStatus,
     handleUpdateCheck,
     handleUpdateApply,
+    handleHud,
+    handleNativeHudStatus,
+    handleNativeHudReconnect,
+    startNativeHud: () => nativeHudHost.start(),
+    stopNativeHud: () => nativeHudHost.stop(),
+    nativeHudHost,
     scheduleAutoUpdateCheck,
   };
 }
@@ -570,6 +635,27 @@ export async function startStandaloneServer(router, { port = 17846, host = '127.
         }
         const out = router.handleSavePrefs(body);
         res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify(out.body));
+        return;
+      }
+
+      if (pathname === '/api/hud' && req.method === 'GET') {
+        const out = await router.handleHud(query);
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', ...(out.headers || {}) });
+        res.end(JSON.stringify(out.body));
+        return;
+      }
+
+      if (pathname === '/api/native-hud/status' && req.method === 'GET') {
+        const out = router.handleNativeHudStatus();
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', ...(out.headers || {}) });
+        res.end(JSON.stringify(out.body));
+        return;
+      }
+
+      if (pathname === '/api/native-hud/reconnect' && req.method === 'POST') {
+        const out = await router.handleNativeHudReconnect();
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', ...(out.headers || {}) });
         res.end(JSON.stringify(out.body));
         return;
       }

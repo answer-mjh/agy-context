@@ -106,6 +106,9 @@ async function startSidecarMode(router) {
   app.api('/api/session', async (data) => jsonResp(await router.handleSession(data)), 'GET');
   app.api('/api/fleet', async (data) => jsonResp(await router.handleFleet(data)), 'GET');
   app.api('/api/step', async (data) => jsonResp(await router.handleStep(data)), 'GET');
+  app.api('/api/hud', async (data) => jsonResp(await router.handleHud(data)), 'GET');
+  app.api('/api/native-hud/status', async () => jsonResp(router.handleNativeHudStatus()), 'GET');
+  app.api('/api/native-hud/reconnect', async () => jsonResp(await router.handleNativeHudReconnect()), 'POST');
   app.api('/api/prefs', async () => jsonResp(router.handleGetPrefs()), 'GET');
   app.api('/api/prefs', async (data) => jsonResp(router.handleSavePrefs(data)), 'POST');
   app.api('/api/update/status', async () => jsonResp(router.handleUpdateStatus()), 'GET');
@@ -124,12 +127,14 @@ async function startSidecarMode(router) {
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    try { await router.stopNativeHud(); } catch { /* ignore */ }
     try { await app.close(); } catch { /* ignore */ }
     process.exit(0);
   };
   process.once('SIGINT', () => { void shutdown(); });
   process.once('SIGTERM', () => { void shutdown(); });
 
+  router.startNativeHud();
   router.scheduleAutoUpdateCheck();
   await app.run();
 }
@@ -155,7 +160,11 @@ async function main() {
     } else {
       console.log(`[agy-context] standalone listening on ${handle.url}`);
     }
+    if (process.env.AGY_CONTEXT_ENABLE_NATIVE_HUD_IN_STANDALONE === '1') {
+      router.startNativeHud();
+    }
     const shutdown = async () => {
+      try { await router.stopNativeHud(); } catch { /* ignore */ }
       try { await handle.close(); } catch { /* ignore */ }
       process.exit(0);
     };
