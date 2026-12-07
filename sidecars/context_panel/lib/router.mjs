@@ -64,7 +64,7 @@ function normalizeQuery(raw) {
   return out;
 }
 
-export function createRouter({ version = '0.1.8', pluginRoot, nativeHudOptions } = {}) {
+export function createRouter({ version = '0.1.9', pluginRoot, nativeHudOptions } = {}) {
   const projectionStore = new ProjectionStore();
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);

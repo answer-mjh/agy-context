@@ -5,7 +5,7 @@ function toSafeLiteral(value) {
     .replace(/<\//g, '<\\/');
 }
 
-export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
+export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
   const initCfg = {
     lang: config?.lang === 'en' ? 'en' : 'zh',
     themeMode: typeof config?.themeMode === 'string' ? config.themeMode : 'auto',
@@ -22,7 +22,7 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     }
   } catch {}
 
-  const VERSION = ${toSafeLiteral(String(version || '0.1.8'))};
+  const VERSION = ${toSafeLiteral(String(version || '0.1.9'))};
   const ROOT_ATTR = 'data-agy-context-hud-root';
   const POLL_MS = 3000;
   const TTL_TICK_MS = 1000;

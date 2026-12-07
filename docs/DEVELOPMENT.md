@@ -208,6 +208,7 @@ flowchart LR
 
 1. **默认关闭、零侵入**：`prefs.nativeHudEnabled` 默认 `false`；关闭状态下不扫描 `DevToolsActivePort`、不发起 HTTP/WebSocket 连接、不注入任何脚本，且绝不自动修改系统快捷方式或重启客户端。
 2. **零 CSP 拦截通信**：后端（`lib/cdp-client.mjs` + `lib/native-hud-host.mjs`）通过 Node 24 原生 `fetch`/`WebSocket` 连接本机回环 CDP，经 `Runtime.addBinding` + `Runtime.bindingCalled` 接收页面消息并通过 `Runtime.evaluate` 回推快照；前端微件（`lib/native-hud-script.mjs`）完全封装于 Shadow DOM，关闭开关或退出时调用 `dispose()` 彻底清理 DOM、定时器与事件监听。
+3. **行内挂载、交互卡片与实时自愈**：主路径将三个行内指标直接挂载于 `[data-testid="model-selector-trigger"]` 右侧，工作区/Git 只读条挂载于输入框上方，独立 `position: fixed` Shadow 弹层承载三张交互式悬浮卡片（上下文 9 项拆分与缓存复用条、会话统计与近 14 次 SVG 双曲线图、账号额度刷新与周节奏刻度）。后端通过 `SessionDetailStore` 2.5s 内存官方元数据指纹刷新、CDP 周期探活自愈与精确窗口过滤（仅排除 `title === 'agy-context'` 与自身 Sidecar 端口）保障持续实时同步。
 
 ### 自动更新（`lib/updater.mjs`）
 

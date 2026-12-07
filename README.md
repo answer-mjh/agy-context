@@ -132,7 +132,17 @@ Antigravity 不会自动更新第三方插件。agy-context **0.1.6+** 在插件
   - 常规回合直接取最后一轮真实 API `usage`（`input + cacheRead + cacheCreation + output`），与 Antigravity 官方主界面一致；同时展示**有效压缩上限**（如 `512K`）与**模型原生窗口**（如 `1M`）。
   - 执行 `/compact` 刚结束、尚未发送下一条消息前，没有新一轮 API 实测账单，面板会暂用 `固定段 + 摘要估算`（`post_compaction_estimate`），与官方 UI 可能存在轻微估算差；发送任意新消息后立即恢复真实值完全对齐。
 
+- **可选原生界面内联 HUD（Native HUD）**：在偏好设置抽屉开启后（默认关闭、零侵入），经本机回环 CDP（需以 `--remote-debugging-port=0` 启动 Antigravity）在输入框模型选择器右侧直接显示上下文环形进度、输出速度表 + 5 分钟缓存 TTL 圆点、双环配额（5h / 周），并在输入框上方展示只读工作区与 Git 分支；悬停可交互展开三张详卡。
+
 ## 更新日志
+
+### v0.1.9
+- **新增可选原生界面内联 HUD（Native HUD，默认关闭）**：通过 Node 24 原生本机回环 CDP 与 Shadow DOM 零侵入挂载至模型选择器右侧（上下文环 → 速度表 + 5m TTL 点 → 双环配额），并在输入框上方展示只读工作区与 Git 分支条；偏好设置抽屉新增独立总开关、4 项模块显隐开关与实时诊断/重连卡。
+- **三张交互式悬浮详卡**：支持悬停桥接（160ms 防误关）与 Light / Dark / High-Contrast 三主题自适应及中英双语：
+  - **上下文窗口**：官方 9 项明细独立拆分（含 `子智能体` / `插件` / `规则`）+ 剩余空间、点击展开子明细、底部双色本步缓存复用与新增输入条。
+  - **会话统计**：轮次/步数、实际模型、累计 Token、美元（`$`）API 参考费用、平均/峰值/最近速度、内嵌近 14 次吞吐与缓存双曲线 SVG 图、可折叠「更多统计」以及模型/工具用时与首 Token 延迟。
+  - **账号额度**：支持手动 `↻` 强制刷新、5h 与 7d 进度条、周理论节奏刻度竖线、第 X/7 天余量预算与预计续航，以及底部套餐/AI 积分摘要与打开侧边栏入口。
+- **实时刷新与自愈可靠性修复**：`SessionDetailStore` 新增 2.5s 内存官方元数据指纹检查防止磁盘未落盘时 LRU 锁死；新会话缺失索引时自动回查 SQLite 元数据；主窗口目标过滤改为精确排除 `agy-context` 自身面板，防止对话标题含 `agy-context` 被误踢断连；新增 Sidecar 周期探活自愈、断连/休眠温和提示条、`window.focus` 即时拉取与悬停卡片原地刷新保活。
 
 ### v0.1.8
 - **上下文用量精确对齐官方真实 API Usage**：`official-context.mjs` 主指标 `usedTokens` 优先取最后一轮真实 API `usage`（`input + cacheRead + cacheCreation + output`），无有效 usage 时再回退 `estimatedTokensUsed` / `breakdownSum`，消除与 Antigravity 官方主界面之间的启发式估算偏差与漏计本轮输出问题。

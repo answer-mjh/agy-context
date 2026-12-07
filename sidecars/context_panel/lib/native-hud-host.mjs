@@ -8,7 +8,7 @@ import {
 
 export const HUD_BINDING_NAME = '__agyContextHudSend';
 
-function buildDefaultInjectedScript(version = '0.1.8') {
+function buildDefaultInjectedScript(version = '0.1.9') {
   return `(() => {
     try {
       if (globalThis.__agyContextHud && typeof globalThis.__agyContextHud.dispose === 'function') {
@@ -16,7 +16,7 @@ function buildDefaultInjectedScript(version = '0.1.8') {
       }
     } catch {}
     globalThis.__agyContextHud = {
-      version: ${JSON.stringify(String(version || '0.1.8'))},
+      version: ${JSON.stringify(String(version || '0.1.9'))},
       ready: true,
       receive() {},
       updateConfig() {},
@@ -51,7 +51,7 @@ function configKey(cfg) {
 }
 
 export function createNativeHudHost({
-  version = '0.1.8',
+  version = '0.1.9',
   getHudSnapshot,
   getPrefs,
   savePrefs: _savePrefs,
@@ -287,7 +287,7 @@ export function createNativeHudHost({
     }
 
     const activeIds = new Set(targets.map((t) => String(t.id || t.webSocketDebuggerUrl)));
-    const probeExpression = `Boolean(globalThis.__agyContextHud && globalThis.__agyContextHud.ready && globalThis.__agyContextHud.version === ${JSON.stringify(String(version || '0.1.8'))})`;
+    const probeExpression = `Boolean(globalThis.__agyContextHud && globalThis.__agyContextHud.ready && globalThis.__agyContextHud.version === ${JSON.stringify(String(version || '0.1.9'))})`;
     for (const [id, entry] of [...attached.entries()]) {
       if (!activeIds.has(id) || !entry.client.isOpen?.()) {
         attached.delete(id);

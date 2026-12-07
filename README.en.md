@@ -102,7 +102,17 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
   - Active turns use the latest real API `usage` (`input + cacheRead + cacheCreation + output`), matching Antigravity's official display across both the **effective compaction limit** (e.g., `512K`) and the **native context window** (e.g., `1M`).
   - Right after `/compact` and before the next model request fires, no new API usage exists yet; the panel temporarily shows a `post_compaction_estimate` (`fixed sections + summary estimate`), which may differ slightly from the host UI until the next turn completes.
 
+- **Optional Native Inline HUD**: opt-in via the Preferences drawer (disabled by default, zero auto-modification of shortcuts). When Antigravity runs with `--remote-debugging-port=0`, mounts borderless inline indicators right beside the model selector (Context Ring, Speed Gauge + 5m cache TTL dot, Dual-Ring 5h/7d Quota) plus a read-only Workspace & Git branch strip above the composer, with three interactive hover cards.
+
 ## Changelog
+
+### v0.1.9
+- **Optional Native Inline HUD (opt-in, disabled by default)**: uses Node 24 native loopback CDP + Shadow DOM to mount inline indicators next to the model selector (Context Ring → Speed Gauge + 5m TTL dot → Dual-Ring Quota) and a read-only Workspace/Git branch strip above the composer; adds a dedicated Native HUD diagnostic/reconnect card and per-module toggles in Preferences.
+- **Three interactive hover cards**: hover-bridge popovers (160ms grace timer) with zh/en i18n and Light / Dark / High-Contrast theme sync:
+  - **Context Window**: all 9 official breakdown categories (splitting `Subagents`, `Plugins`, and `Rules` independently) + Remaining space, expandable per-category child lists, and bottom step cache-reuse vs fresh-input bar.
+  - **Session Stats**: turns/steps, actual model, billable total tokens, USD (`$`) estimated API cost, avg/peak/latest speed, embedded dual-line SVG sparkline (last 14 calls throughput & cache hit %), collapsible More Stats, and Model/Tool/TTFT durations.
+  - **Account Quota**: manual `↻` force refresh, 5h & 7d bars, weekly expected-pace tick marker, Day X/7 budget & runway estimate, plus plan/AI credits summary and a footer entry to open the sidebar.
+- **Realtime refresh & resilience fixes**: added 2.5s in-memory official metadata fingerprint refresh in `SessionDetailStore` so live telemetry never stalls behind disk mtime; SQLite metadata fallback for brand-new conversations; fixed CDP target filtering so main windows whose title contains `agy-context` are never dropped; added periodic CDP liveness self-heal, stale/disconnected banner, `window.focus` refresh, and in-place popover refresh preserving expanded states.
 
 ### v0.1.8
 - **Exact context usage alignment with official Antigravity API usage**: `official-context.mjs` now prefers the latest turn's actual API `usage` (`input + cacheRead + cacheCreation + output`) for `usedTokens`, falling back to `estimatedTokensUsed` / `breakdownSum` only when prompt usage is unavailable—eliminating heuristic tokenizer drift and missing latest-turn output against the official UI.
