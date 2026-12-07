@@ -132,7 +132,7 @@ flowchart LR
 
 ## 8. HTTP API 参考
 
-所有 API 统一注册于 `router.mjs` 与 `main.mjs`（共 11 个 `/api/*` 接口）：
+所有 API 统一注册于 `router.mjs` 与 `main.mjs`（共 14 个 `/api/*` 接口）：
 
 | 方法 | 路径 | 查询 / 请求参数 | 返回要点 | 缓存与短路 |
 | --- | --- | --- | --- | --- |
@@ -147,6 +147,9 @@ flowchart LR
 | `GET` | `/api/update/status` | 无 | 当前版本与最近一次检查快照 | `Cache-Control: no-store` |
 | `POST` | `/api/update/check` | JSON body `{ force?: boolean }`（上限 64KB） | 触发 GitHub Release 检查（非 `force` 时受 6h 节流并去重） | `Cache-Control: no-store` |
 | `POST` | `/api/update/apply` | 无（body 上限 64KB） | 下载 zip 与校验和并执行原子替换更新 | `Cache-Control: no-store` |
+| `GET` | `/api/hud` | `id`、`rev`、`force` | 轻量 Native HUD 快照（`context`/`quota`/`speed`/`git`/`rev`），无 `id` 不回退 `sessions[0]` | `rev` 命中且非 `force` 返回 `{ unchanged: true, rev }` |
+| `GET` | `/api/native-hud/status` | 无 | Native HUD 当前连接状态、已挂载窗口列表与只读参考启动命令 | `Cache-Control: no-store` |
+| `POST` | `/api/native-hud/reconnect` | 无 | 在已启动且启用状态下触发重新探测与挂载，返回最新诊断状态 | `Cache-Control: no-store` |
 
 页面与静态资源路由：
 
@@ -199,6 +202,12 @@ flowchart LR
 - `fleetTab`（`show` \| `hide`）、`filesSort`（`ops` \| `changes` \| `name`）、`toolsSort`（`count` \| `tokens` \| `name`）
 - `quotaWindow`（`tightest` \| `5h` \| `7d`）、`quotaDirection`（`remaining` \| `used`）、`billingDay`（`0..31`）
 - `autoCheckUpdates`（布尔）、`updateProxy`（仅允许 `http://` / `https://`）、`lastUpdateCheck`（检查结果快照）
+- `nativeHudEnabled`（布尔，默认 `false`）、`nativeHudShowContext`、`nativeHudShowQuota`、`nativeHudShowSpeed`、`nativeHudShowGit`（布尔，均默认 `true`）
+
+### 可选 Native HUD（CDP + Shadow DOM）
+
+1. **默认关闭、零侵入**：`prefs.nativeHudEnabled` 默认 `false`；关闭状态下不扫描 `DevToolsActivePort`、不发起 HTTP/WebSocket 连接、不注入任何脚本，且绝不自动修改系统快捷方式或重启客户端。
+2. **零 CSP 拦截通信**：后端（`lib/cdp-client.mjs` + `lib/native-hud-host.mjs`）通过 Node 24 原生 `fetch`/`WebSocket` 连接本机回环 CDP，经 `Runtime.addBinding` + `Runtime.bindingCalled` 接收页面消息并通过 `Runtime.evaluate` 回推快照；前端微件（`lib/native-hud-script.mjs`）完全封装于 Shadow DOM，关闭开关或退出时调用 `dispose()` 彻底清理 DOM、定时器与事件监听。
 
 ### 自动更新（`lib/updater.mjs`）
 
@@ -220,6 +229,8 @@ flowchart LR
 | `AGY_CONTEXT_ANTIGRAVITY_DIR` | 覆盖 Antigravity 数据根目录（含 `conversation_summaries.db`） | `env.mjs` | `~/.gemini/antigravity` |
 | `AGY_CONTEXT_BRAIN_DIR` | 覆盖 `brain` 会话目录（测试隔离常用） | `env.mjs` | `<AGY_CONTEXT_ANTIGRAVITY_DIR>/brain` |
 | `AGY_CONTEXT_ALLOW_SELF_UPDATE` | 设为 `1` 时允许非标准插件目录执行自更新（测试用） | `updater.mjs` | 未设置（仅限 `~/.gemini/config/plugins/agy-context`） |
+| `AGY_CONTEXT_CDP_PORT_FILE` | 覆盖 `DevToolsActivePort` 端口文件路径（调试与测试用） | `cdp-client.mjs` | 按平台使用 Antigravity 标准配置目录 |
+| `AGY_CONTEXT_ENABLE_NATIVE_HUD_IN_STANDALONE` | 设为 `1` 时允许 Standalone 调试模式启动 Native HUD 探测 | `main.mjs` | 未设置（Standalone 默认不启动探测） |
 
 ---
 

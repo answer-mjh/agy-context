@@ -28,6 +28,13 @@
       error: '',
       notice: '',
     },
+    nativeHud: {
+      info: null,
+      loading: false,
+      reconnecting: false,
+      copied: false,
+      error: '',
+    },
     // Insights state
     insightsData: null,
     insightsFilters: {
@@ -323,6 +330,7 @@
     if (!appState.update.info && !appState.update.checking) {
       void loadUpdateStatus({ autoCheck: false });
     }
+    void loadNativeHudStatus();
   }
 
   function renderSettings() {
@@ -339,6 +347,16 @@
       onApplyUpdate: () => applyUpdate(),
       onToggleAutoCheck: (enabled) => savePrefPatch({ autoCheckUpdates: enabled === true }),
       onSaveProxy: (value) => savePrefPatch({ updateProxy: String(value || '') }),
+      nativeHud: appState.nativeHud,
+      onToggleHudEnabled: (enabled) => {
+        void savePrefPatch({ nativeHudEnabled: enabled === true });
+        setTimeout(() => { void loadNativeHudStatus(); }, 120);
+      },
+      onToggleHudItem: (key, enabled) => {
+        void savePrefPatch({ [key]: enabled === true });
+      },
+      onReconnectHud: () => reconnectNativeHud(),
+      onCopyHudCmd: (cmd) => copyNativeHudCmd(cmd),
     });
   }
 
@@ -383,6 +401,75 @@
     }
   }
 
+  let hudCopyResetTimer = null;
+
+  async function loadNativeHudStatus() {
+    if (appState.nativeHud.loading) return;
+    appState.nativeHud.loading = true;
+    try {
+      const info = await AGY.bridge.apiFetch('/api/native-hud/status');
+      appState.nativeHud.info = info;
+      appState.nativeHud.error = '';
+    } catch (err) {
+      appState.nativeHud.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      appState.nativeHud.loading = false;
+      if (appState.settingsOpen) renderSettings();
+    }
+  }
+
+  async function reconnectNativeHud() {
+    if (appState.nativeHud.reconnecting) return;
+    appState.nativeHud.reconnecting = true;
+    appState.nativeHud.error = '';
+    if (appState.settingsOpen) renderSettings();
+    try {
+      const info = await AGY.bridge.apiFetch('/api/native-hud/reconnect', { method: 'POST' });
+      appState.nativeHud.info = info;
+    } catch (err) {
+      appState.nativeHud.error = err instanceof Error ? err.message : String(err);
+    } finally {
+      appState.nativeHud.reconnecting = false;
+      if (appState.settingsOpen) renderSettings();
+    }
+  }
+
+  async function copyNativeHudCmd(cmd) {
+    const text = String(cmd || '');
+    if (!text) return;
+    let ok = false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      appState.nativeHud.copied = true;
+      if (appState.settingsOpen) renderSettings();
+      if (hudCopyResetTimer) clearTimeout(hudCopyResetTimer);
+      hudCopyResetTimer = setTimeout(() => {
+        appState.nativeHud.copied = false;
+        if (appState.settingsOpen) renderSettings();
+      }, 1500);
+    }
+  }
   async function loadUpdateStatus({ autoCheck = false } = {}) {
     try {
       const info = await AGY.bridge.apiFetch('/api/update/status');

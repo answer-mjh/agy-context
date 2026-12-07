@@ -12,6 +12,8 @@ import { clearGitBranchCache, resolveGitBranch } from '../sidecars/context_panel
 import { buildHudSnapshot } from '../sidecars/context_panel/lib/hud-snapshot.mjs';
 import { buildManualLaunchCommand, isAntigravityMainTarget, readDevToolsPort, resolveDevToolsPortFile } from '../sidecars/context_panel/lib/cdp-client.mjs';
 import { HUD_BINDING_NAME, createNativeHudHost } from '../sidecars/context_panel/lib/native-hud-host.mjs';
+import vm from 'node:vm';
+import { buildNativeHudScript } from '../sidecars/context_panel/lib/native-hud-script.mjs';
 import {
   classifyCacheStart,
   evaluateCallSpeed,
@@ -1782,6 +1784,104 @@ async function run() {
 
       await host.stop();
       console.log('[verify] TASK-04 native-hud-host lifecycle OK');
+    }
+
+    // 13. TASK-05: Native HUD Shadow DOM script syntax, router wiring & i18n hud* symmetry
+    {
+      // 13a. vm.Script syntax validation & zero ESM syntax
+      const hudSource = buildNativeHudScript({
+        version: '0.1.8',
+        config: {
+          lang: 'zh',
+          themeMode: 'auto',
+          showContext: true,
+          showQuota: true,
+          showSpeed: true,
+          showGit: true,
+        },
+      });
+      assert.doesNotThrow(() => new vm.Script(hudSource), 'buildNativeHudScript must parse cleanly as classic script');
+      assert.equal(/^\s*(?:import|export)\s+/m.test(hudSource), false, 'injected script must not contain top-level import/export');
+      assert.ok(hudSource.includes('attachShadow'), 'injected script must use Shadow DOM');
+      assert.ok(hudSource.includes('data-agy-context-hud-root'), 'injected script must mark root container');
+      assert.ok(hudSource.includes('__agyContextHud'), 'injected script must expose __agyContextHud');
+      assert.ok(hudSource.includes('__agyContextHudSend'), 'injected script must use __agyContextHudSend');
+      assert.ok(hudSource.includes('dispose'), 'injected script must implement dispose()');
+      assert.ok(hudSource.includes("tokenSource === 'measured'"), 'injected script must check tokenSource === measured');
+      assert.ok(hudSource.includes('bucket_other'), 'injected script must include bucket_other for 10-bucket composition');
+      assert.equal(hudSource.includes('bucket_toolResults'), false, 'injected script must not use non-existent bucket_toolResults');
+
+      // 13b. createRouter wires full Shadow DOM script (not placeholder) into nativeHudHost
+      const rTmp = mkdtempSync(join(tmpdir(), 'agy-hud-wire-'));
+      const prevDataDirWire = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      try {
+        process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = rTmp;
+        const evalExpressions = [];
+        const mockWireClient = {
+          async send(method, params = {}) {
+            if (method === 'Runtime.evaluate' && params?.expression) {
+              evalExpressions.push(String(params.expression));
+            }
+            return {};
+          },
+          onEvent() { return () => {}; },
+          onClose() { return () => {}; },
+          close() {},
+          isOpen() { return true; },
+        };
+        const wireRouter = createRouter({
+          version: '0.1.8',
+          nativeHudOptions: {
+            portFile: 'mock-port-file',
+            pollIntervalMs: 60000,
+            readPort: () => 9222,
+            discoverTargets: async () => [{
+              id: 'wire-1',
+              type: 'page',
+              title: 'Antigravity',
+              url: 'https://127.0.0.1:12345/c/wire-1',
+              webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/wire-1',
+            }],
+            connectTarget: async () => mockWireClient,
+          },
+        });
+        wireRouter.startNativeHud();
+        wireRouter.handleSavePrefs({ nativeHudEnabled: true });
+        await wireRouter.handleNativeHudReconnect();
+        const injectedExpr = evalExpressions.find(e => e.includes('data-agy-context-hud-root') && e.includes('attachShadow'));
+        assert.ok(injectedExpr, 'createRouter must inject full Shadow DOM script into nativeHudHost');
+        await wireRouter.stopNativeHud();
+      } finally {
+        if (prevDataDirWire === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+        else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevDataDirWire;
+        rmSync(rTmp, { recursive: true, force: true });
+      }
+
+      // 13c. i18n.js zh/en hud* key symmetry & non-empty strings
+      const i18nSrc = readFileSync(new URL('../sidecars/context_panel/web/js/i18n.js', import.meta.url), 'utf8');
+      const sandbox = { window: {} };
+      sandbox.globalThis = sandbox;
+      vm.runInNewContext(i18nSrc, sandbox);
+      const i18nMod = sandbox.window.AGY_CTX?.i18n;
+      assert.ok(i18nMod && typeof i18nMod.t === 'function' && typeof i18nMod.setLang === 'function', 'i18n API must load cleanly');
+      const enSplitIdx = i18nSrc.indexOf('\n    en: {');
+      assert.ok(enSplitIdx > 0, 'i18n.js must contain zh and en sections');
+      const zhPart = i18nSrc.slice(0, enSplitIdx);
+      const enPart = i18nSrc.slice(enSplitIdx);
+      const extractHudKeys = (part) => [...part.matchAll(/^\s+(hud[A-Za-z0-9_]+)\s*:/gm)].map(m => m[1]).sort();
+      const zhHudKeys = extractHudKeys(zhPart);
+      const enHudKeys = extractHudKeys(enPart);
+      assert.ok(zhHudKeys.length >= 15, 'expected full set of hud* i18n keys');
+      assert.deepEqual(zhHudKeys, enHudKeys, 'zh and en hud* i18n keys must match 1-to-1');
+      for (const k of zhHudKeys) {
+        i18nMod.setLang('zh');
+        const zhVal = i18nMod.t(k);
+        i18nMod.setLang('en');
+        const enVal = i18nMod.t(k);
+        assert.ok(typeof zhVal === 'string' && zhVal.trim().length > 0 && zhVal !== k, `zh.${k} must resolve`);
+        assert.ok(typeof enVal === 'string' && enVal.trim().length > 0 && enVal !== k, `en.${k} must resolve`);
+      }
+      console.log('[verify] TASK-05 Native HUD script, router wiring & i18n symmetry OK');
     }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');

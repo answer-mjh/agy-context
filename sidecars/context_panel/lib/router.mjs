@@ -6,6 +6,7 @@ import { isPathInside, resolveBrainDir, SIDECAR_ROOT } from './env.mjs';
 import { FleetStore } from './fleet.mjs';
 import { buildHudSnapshot } from './hud-snapshot.mjs';
 import { createNativeHudHost } from './native-hud-host.mjs';
+import { buildNativeHudScript } from './native-hud-script.mjs';
 import { loadPrefs, savePrefs } from './prefs.mjs';
 import { ProjectionStore } from './projection.mjs';
 import { SessionDetailStore } from './session-detail.mjs';
@@ -81,6 +82,7 @@ export function createRouter({ version = '0.1.8', pluginRoot, nativeHudOptions }
       }),
     getPrefs: loadPrefs,
     savePrefs,
+    getInjectedScript: buildNativeHudScript,
     ...(nativeHudOptions || {}),
   });
 

@@ -111,6 +111,118 @@
     `;
   }
 
+  function renderNativeHudSection(prefs, nativeHud) {
+    const { t, escHtml } = AGY.i18n;
+    const p = prefs || {};
+    const state = nativeHud || {};
+    const info = state.info || {};
+    const enabled = p.nativeHudEnabled === true;
+    const status = typeof info.status === 'string' && info.status
+      ? info.status
+      : (enabled ? 'connecting' : 'disabled');
+    const reconnecting = state.reconnecting === true;
+    const copied = state.copied === true;
+
+    let badgeClass = 'is-idle';
+    let badgeText = t('hudStatusDisabled');
+    if (reconnecting) {
+      badgeClass = 'is-busy';
+      badgeText = t('hudReconnecting');
+    } else if (status === 'connected') {
+      badgeClass = 'is-latest';
+      badgeText = t('hudStatusConnected');
+    } else if (status === 'port_missing') {
+      badgeClass = 'is-warn';
+      badgeText = t('hudStatusPortMissing');
+    } else if (status === 'connecting') {
+      badgeClass = 'is-busy';
+      badgeText = t('hudStatusConnecting');
+    } else if (status === 'error' || state.error) {
+      badgeClass = 'is-error';
+      badgeText = t('hudStatusError');
+    }
+
+    const showDiag = enabled || status !== 'disabled';
+    const cmdText = info.manualLaunchCmd || '';
+    const errorText = state.error || info.lastError || '';
+    const connectedDetail = t('hudConnectedDetail')
+      .replace('{count}', String(info.attachedCount || 0))
+      .replace('{port}', String(info.port || '-'));
+
+    let diagHtml = '';
+    if (showDiag) {
+      if (status === 'connected') {
+        diagHtml = `
+          <div class="hud-diag">
+            <div class="update-note is-ok">${escHtml(connectedDetail)}</div>
+            <div class="hud-actions">
+              <button type="button" class="btn btn-sm" id="settings-btn-reconnect-hud" ${reconnecting ? 'disabled' : ''}>${escHtml(reconnecting ? t('hudReconnecting') : t('hudReconnect'))}</button>
+            </div>
+          </div>
+        `;
+      } else if (status === 'port_missing' || status === 'error' || errorText) {
+        diagHtml = `
+          <div class="hud-diag">
+            <div class="update-note ${status === 'error' || errorText ? 'is-error' : 'is-warn'}">${escHtml(errorText || t('hudPortMissingDesc'))}</div>
+            ${cmdText ? `
+              <div class="hud-cmd-label">${escHtml(t('hudLaunchCmdLabel'))}</div>
+              <div class="hud-cmd-box"><code class="hud-cmd-code mono">${escHtml(cmdText)}</code></div>
+            ` : ''}
+            <div class="hud-actions">
+              ${cmdText ? `<button type="button" class="btn btn-sm" id="settings-btn-copy-hud-cmd" data-cmd="${escHtml(cmdText)}">${escHtml(copied ? t('copied') : t('hudCopyCmd'))}</button>` : ''}
+              <button type="button" class="btn btn-sm" id="settings-btn-reconnect-hud" ${reconnecting ? 'disabled' : ''}>${escHtml(reconnecting ? t('hudReconnecting') : t('hudReconnect'))}</button>
+            </div>
+          </div>
+        `;
+      } else {
+        diagHtml = `
+          <div class="hud-diag">
+            <div class="hud-actions">
+              <button type="button" class="btn btn-sm" id="settings-btn-reconnect-hud" ${reconnecting ? 'disabled' : ''}>${escHtml(reconnecting ? t('hudReconnecting') : t('hudReconnect'))}</button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    return `
+      <div class="hud-card" id="settings-hud-card">
+        <div class="update-card-head">
+          <span class="update-card-title">
+            <span class="update-card-icon">◎</span>
+            ${escHtml(t('hudTitle'))}
+            <span class="hud-beta-tag">${escHtml(t('hudBeta'))}</span>
+          </span>
+          <span class="update-badge ${badgeClass}" id="settings-hud-status-badge">${escHtml(badgeText)}</span>
+        </div>
+        <label class="update-toggle">
+          <input type="checkbox" id="settings-hud-enabled" ${enabled ? 'checked' : ''}>
+          <span class="update-toggle-track"></span>
+          <span>${escHtml(t('hudEnableLabel'))}</span>
+        </label>
+        <div class="hud-sub-grid">
+          <label class="hud-sub-item">
+            <input type="checkbox" id="settings-hud-show-context" data-hud-item="nativeHudShowContext" ${p.nativeHudShowContext !== false ? 'checked' : ''}>
+            <span>${escHtml(t('hudShowContext'))}</span>
+          </label>
+          <label class="hud-sub-item">
+            <input type="checkbox" id="settings-hud-show-quota" data-hud-item="nativeHudShowQuota" ${p.nativeHudShowQuota !== false ? 'checked' : ''}>
+            <span>${escHtml(t('hudShowQuota'))}</span>
+          </label>
+          <label class="hud-sub-item">
+            <input type="checkbox" id="settings-hud-show-speed" data-hud-item="nativeHudShowSpeed" ${p.nativeHudShowSpeed !== false ? 'checked' : ''}>
+            <span>${escHtml(t('hudShowSpeed'))}</span>
+          </label>
+          <label class="hud-sub-item">
+            <input type="checkbox" id="settings-hud-show-git" data-hud-item="nativeHudShowGit" ${p.nativeHudShowGit !== false ? 'checked' : ''}>
+            <span>${escHtml(t('hudShowGit'))}</span>
+          </label>
+        </div>
+        ${diagHtml}
+        <div class="hud-safe-hint">${escHtml(t('hudSafeHint'))}</div>
+      </div>
+    `;
+  }
   function renderSettingsDrawer(container, prefs, isOpen, callbacks) {
     const { t, escHtml } = AGY.i18n;
     container.className = `drawer-backdrop ${isOpen ? 'open' : ''}`;
@@ -148,6 +260,8 @@
         </div>
 
         ${renderUpdateSection(callbacks?.update || {})}
+
+        ${renderNativeHudSection(prefs, callbacks?.nativeHud || {})}
 
         <div class="setting-row">
           <span>${escHtml(t('prefLang'))}</span>
@@ -229,6 +343,29 @@
 
     container.querySelector('#settings-btn-check-update')?.addEventListener('click', () => callbacks?.onCheckUpdate?.());
     container.querySelector('#settings-btn-apply-update')?.addEventListener('click', () => callbacks?.onApplyUpdate?.());
+
+    const hudEnabledInput = container.querySelector('#settings-hud-enabled');
+    if (hudEnabledInput) {
+      hudEnabledInput.addEventListener('change', () => {
+        callbacks?.onToggleHudEnabled?.(hudEnabledInput.checked);
+      });
+    }
+    container.querySelectorAll('[data-hud-item]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const key = inp.getAttribute('data-hud-item');
+        if (key) callbacks?.onToggleHudItem?.(key, inp.checked);
+      });
+    });
+    container.querySelector('#settings-btn-reconnect-hud')?.addEventListener('click', () => {
+      callbacks?.onReconnectHud?.();
+    });
+    const copyHudBtn = container.querySelector('#settings-btn-copy-hud-cmd');
+    if (copyHudBtn) {
+      copyHudBtn.addEventListener('click', () => {
+        const cmd = copyHudBtn.getAttribute('data-cmd') || '';
+        if (cmd) callbacks?.onCopyHudCmd?.(cmd);
+      });
+    }
 
     const autoCheckInput = container.querySelector('#settings-update-auto-check');
     if (autoCheckInput) {
