@@ -106,6 +106,12 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 
 ## Changelog
 
+### v0.1.10
+- **Slimmed release & local install footprint (-43.5%)**: excluded non-runtime `docs/` from GitHub Release zips and `scripts/install-plugin.ps1` while automatically cleaning up obsolete files on install, shrinking the installed plugin footprint from `1.64 MB` to `0.93 MB`.
+- **Removed redundant inline Account Quota ring beside the model selector**: since Antigravity's native UI now displays account quota directly, removed the Native HUD dual-ring quota indicator, popover, Preferences toggle, and 3-second LS RPC quota polling (keeping the sidebar Insights quota runway & AI credits strip intact); inline indicators now focus cleanly on Context Ring + Speed Gauge/5m TTL dot.
+- **Modularized Native HUD injected script**: refactored `lib/native-hud-script.mjs` from a 2,000-line template literal into a 56-line assembler loading standalone `lib/hud/inject.js` (directly lintable via `node --check`) and `lib/hud/inject.css` (single theme-variable block + lightweight CSS compaction), reducing CDP injection payload by 23% vs `v0.1.9`.
+- **Targeted code hygiene & single-source versioning**: centralized `PLUGIN_VERSION` in `lib/env.mjs` removing scattered version hardcodes, reused `STATIC_WEB_PATHS` in `router.mjs`, fixed duplicate `catToolDefs` key in `i18n.js`, and cleaned up 16 unused i18n keys, 3 dead backend functions, and 9 orphan CSS classes.
+
 ### v0.1.9
 - **Optional Native Inline HUD (opt-in, disabled by default)**: uses Node 24 native loopback CDP + Shadow DOM to mount inline indicators next to the model selector (Context Ring → Speed Gauge + 5m TTL dot → Dual-Ring Quota) and a read-only Workspace/Git branch strip above the composer; adds a dedicated Native HUD diagnostic/reconnect card and per-module toggles in Preferences.
 - **Three interactive hover cards**: hover-bridge popovers (160ms grace timer) with zh/en i18n and Light / Dark / High-Contrast theme sync:

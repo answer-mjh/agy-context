@@ -136,6 +136,12 @@ Antigravity 不会自动更新第三方插件。agy-context **0.1.6+** 在插件
 
 ## 更新日志
 
+### v0.1.10
+- **安装包与本地部署瘦身（-43.5%）**：GitHub Release 打包与 `scripts/install-plugin.ps1` 排除非运行时 `docs/` 目录并自动清理旧版残留，安装目录体积从 `1.64 MB` 降至 `0.93 MB`。
+- **移除模型选择器旁冗余账号额度环**：官方主界面已内置账号额度提示，本次从 Native HUD 前后端、偏好设置抽屉与每 3 秒 LS RPC 轮询中彻底移除双环配额及账号额度悬浮卡（侧边栏 Insights 页的配额续航条与 AI 积分条保持不动）；行内栏精简为上下文环 + 速度表/5m TTL 圆点。
+- **Native HUD 注入脚本模块化拆分**：将 `lib/native-hud-script.mjs` 从 2000+ 行模板字符串精简为 56 行薄装配器，拆出独立可静态校验的 `lib/hud/inject.js` 与 `lib/hud/inject.css`（单次声明主题变量 + 轻量安全去空白），CDP 注入载荷较 `v0.1.9` 缩减 23%。
+- **源码精准清理与版本单点收口**：在 `lib/env.mjs` 统一导出 `PLUGIN_VERSION` 消除多处版本号硬编码；`router.mjs` 复用 `STATIC_WEB_PATHS`；修复 `i18n.js` 中 `catToolDefs` 重复键并清理 16 个无用键、3 个无引用死代码及 9 个孤立 CSS 类。
+
 ### v0.1.9
 - **新增可选原生界面内联 HUD（Native HUD，默认关闭）**：通过 Node 24 原生本机回环 CDP 与 Shadow DOM 零侵入挂载至模型选择器右侧（上下文环 → 速度表 + 5m TTL 点 → 双环配额），并在输入框上方展示只读工作区与 Git 分支条；偏好设置抽屉新增独立总开关、4 项模块显隐开关与实时诊断/重连卡。
 - **三张交互式悬浮详卡**：支持悬停桥接（160ms 防误关）与 Light / Dark / High-Contrast 三主题自适应及中英双语：
