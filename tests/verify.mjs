@@ -1782,7 +1782,18 @@ async function run() {
 
     // 13. TASK-05: Native HUD Shadow DOM script syntax, router wiring & i18n hud* symmetry
     {
-      // 13a. vm.Script syntax validation & zero ESM syntax
+      // 13a. Standalone hud/inject.js & hud/inject.css integrity, vm.Script syntax & assembler idempotency
+      const injectJsUrl = new URL('../sidecars/context_panel/lib/hud/inject.js', import.meta.url);
+      const injectCssUrl = new URL('../sidecars/context_panel/lib/hud/inject.css', import.meta.url);
+      assert.equal(existsSync(injectJsUrl), true, 'lib/hud/inject.js must exist');
+      assert.equal(existsSync(injectCssUrl), true, 'lib/hud/inject.css must exist');
+      const rawInjectJs = readFileSync(injectJsUrl, 'utf8');
+      const rawInjectCss = readFileSync(injectCssUrl, 'utf8');
+      assert.ok(rawInjectJs.trim().length > 0, 'lib/hud/inject.js must be non-empty');
+      assert.ok(rawInjectCss.trim().length > 0, 'lib/hud/inject.css must be non-empty');
+      assert.doesNotThrow(() => new vm.Script(rawInjectJs), 'lib/hud/inject.js must parse directly as classic script');
+      assert.equal(/^\s*(?:import|export)\s+/m.test(rawInjectJs), false, 'lib/hud/inject.js must not contain top-level import/export');
+
       const hudSource = buildNativeHudScript({
         version: '0.1.8',
         config: {
@@ -1795,6 +1806,21 @@ async function run() {
       });
       assert.doesNotThrow(() => new vm.Script(hudSource), 'buildNativeHudScript must parse cleanly as classic script');
       assert.equal(/^\s*(?:import|export)\s+/m.test(hudSource), false, 'injected script must not contain top-level import/export');
+      assert.equal(hudSource.includes('__AGY_HUD_VERSION__'), false, 'output must not leave __AGY_HUD_VERSION__ placeholder');
+      assert.equal(hudSource.includes('__AGY_HUD_INIT_CFG__'), false, 'output must not leave __AGY_HUD_INIT_CFG__ placeholder');
+      assert.equal(hudSource.includes('__AGY_HUD_CSS__'), false, 'output must not leave __AGY_HUD_CSS__ placeholder');
+      const hudCssMatch = hudSource.match(/const HUD_CSS = ("(?:\\.|[^"\\])*");/);
+      assert.ok(hudCssMatch, 'output must embed HUD_CSS JSON string literal');
+      const embeddedHudCss = JSON.parse(hudCssMatch[1]);
+      assert.ok(embeddedHudCss.includes(':host([data-agy-context-hud-root="inline"])'), 'compacted CSS must keep inline :host selector');
+      assert.ok(embeddedHudCss.includes(':host([data-agy-context-hud-root="fallback"])'), 'compacted CSS must keep fallback :host selector');
+      assert.ok(embeddedHudCss.includes(':host([data-agy-context-hud-root="git"])'), 'compacted CSS must keep git :host selector');
+      assert.ok(embeddedHudCss.includes(':host([data-agy-context-hud-root="popover"])'), 'compacted CSS must keep popover :host selector');
+      assert.ok(embeddedHudCss.includes('.hud-popover.is-open'), 'compacted CSS must keep .hud-popover.is-open selector');
+      const hudSourceEn = buildNativeHudScript({ version: '9.9.9', config: { lang: 'en', themeMode: 'light', showGit: false } });
+      assert.ok(hudSourceEn.includes('"9.9.9"') && hudSourceEn.includes('"lang":"en"') && hudSourceEn.includes('"showGit":false'), 'second call must inject its own version and config');
+      const hudSourceZhAgain = buildNativeHudScript({ version: '0.1.8', config: { lang: 'zh', themeMode: 'auto', showContext: true, showSpeed: true, showGit: true } });
+      assert.equal(hudSourceZhAgain, hudSource, 'repeated calls with identical inputs must be idempotent without cache pollution');
       assert.ok(hudSource.includes('attachShadow'), 'injected script must use Shadow DOM');
       assert.ok(hudSource.includes('data-agy-context-hud-root'), 'injected script must mark root container');
       assert.ok(hudSource.includes('__agyContextHud'), 'injected script must expose __agyContextHud');
