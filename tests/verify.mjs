@@ -1707,6 +1707,8 @@ async function run() {
         assert.equal(resolveDevToolsPortFile({ env: { AGY_CONTEXT_CDP_PORT_FILE: validFile } }), validFile);
         assert.ok(buildManualLaunchCommand({ platform: 'win32' }).includes('--remote-debugging-port=0'));
         assert.equal(isAntigravityMainTarget({ type: 'page', url: 'https://127.0.0.1:12345/c/abc', title: 'Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1' }), true);
+        assert.equal(isAntigravityMainTarget({ type: 'page', url: 'https://127.0.0.1:31772/c/abc?tab=sidecar__agy-context%2Fcontext_panel__%2F', title: 'Agy-Context-New - Plugin - Antigravity', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1b' }), true);
+        assert.equal(isAntigravityMainTarget({ type: 'page', url: 'http://127.0.0.1:17846/', title: 'agy-context', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/1c' }), false);
         assert.equal(isAntigravityMainTarget({ type: 'page', url: 'https://127.0.0.1:12345/swarm', title: 'Swarm', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/2' }), false);
         assert.equal(isAntigravityMainTarget({ type: 'page', url: 'https://example.com/c/abc', title: 'Remote', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/3' }), false);
         assert.equal(isAntigravityMainTarget({ type: 'background_page', url: 'https://127.0.0.1:12345/c/abc', title: 'BG', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/4' }), false);

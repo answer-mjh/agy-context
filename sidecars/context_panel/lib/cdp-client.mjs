@@ -59,8 +59,8 @@ export function isAntigravityMainTarget(target) {
   }
   if (typeof target.url !== 'string' || !target.url.trim()) return false;
 
-  const title = typeof target.title === 'string' ? target.title.toLowerCase() : '';
-  if (title.includes('agy-context')) return false;
+  const title = typeof target.title === 'string' ? target.title.trim().toLowerCase() : '';
+  if (title === 'agy-context') return false;
 
   let parsed;
   try {
@@ -71,6 +71,9 @@ export function isAntigravityMainTarget(target) {
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
   if (!LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) return false;
+
+  const ownSidecarPort = String(process.env.ANTIGRAVITY_SIDECAR_WEB_PORT || '').trim();
+  if (ownSidecarPort && parsed.port === ownSidecarPort) return false;
 
   const pathname = (parsed.pathname || '/').toLowerCase();
   for (const prefix of EXCLUDED_PATH_PREFIXES) {
