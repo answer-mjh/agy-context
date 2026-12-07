@@ -5,7 +5,7 @@ import { isPathInside, resolveBrainDir } from './env.mjs';
 import { parseTranscriptFile, localPathFromUri } from './parser.mjs';
 import { resolveModelMeta } from './pricing.mjs';
 import { annotateCacheDiagnostics, buildContextObservation, resolveStepBilling } from './observation.mjs';
-import { getGeneratorMetadata } from './ls-rpc.mjs';
+import { getGeneratorMetadata, getLsConnection } from './ls-rpc.mjs';
 import {
   MIN_OUTPUT_TOKENS_FOR_SPEED,
   MIN_STREAM_MS,
@@ -19,6 +19,12 @@ import {
 } from './official-context.mjs';
 
 const MAX_LRU_SESSIONS = 4;
+const LIVE_OFFICIAL_CHECK_MS = 2500;
+
+function officialFingerprint(official) {
+  if (!official) return 'none';
+  return `${official.source}:${official.hasBreakdown ? 1 : 0}:${official.requestCount || 0}:${official.usedTokens || 0}:${official.latestOutputTokens || 0}:${official.timing?.totals?.streamingMs || 0}:${official.timing?.totals?.samples || 0}`;
+}
 const LEGACY_ORCHESTRATOR_PLANNER_IDS = new Set([
   'MODEL_PLACEHOLDER_M537',
   'MODEL_PLACEHOLDER_M667',
@@ -1434,7 +1440,10 @@ export function analyzeSession(convId, parsed, meta, official = null) {
             estimatedTokensUsed: official.estimatedTokensUsed || 0,
             maxContextTokens: official.maxContextTokens,
             nativeContextWindow: official.nativeContextWindow,
-            fixed: officialFixed,
+            fixed: {
+              ...officialFixed,
+              ...(official.fixed || {}),
+            },
             chat: official.chat,
             checkpoints: official.checkpoints,
             sections: (official.sections || []).map(section => ({
@@ -1466,6 +1475,8 @@ export function analyzeSession(convId, parsed, meta, official = null) {
     // Kept internal for getStepBrowser(); getOverview() intentionally does not
     // serialize the full prompt sections and tool schemas on every poll.
     _officialFull: official,
+    _officialCheckedAt: Date.now(),
+    _officialFp: officialFingerprint(official),
     _compactedAfterLatestPlanner: compactedAfterLatestPlanner,
     _latestHistoryEpoch: historyEpoch,
   };
@@ -1896,10 +1907,67 @@ export class SessionDetailStore {
 
     const cached = this.lru.get(convId);
     if (!force && cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
-      // Refresh LRU recency
-      this.lru.delete(convId);
-      this.lru.set(convId, cached);
-      return cached;
+      if (meta && !cached.meta?.workspacePath && meta.workspacePath) {
+        cached.meta.workspacePath = meta.workspacePath;
+        if (meta.workspaceName) cached.meta.workspaceName = meta.workspaceName;
+        if (meta.title && (!cached.meta.title || cached.meta.title === convId.slice(0, 8))) {
+          cached.meta.title = meta.title;
+        }
+      }
+
+      const checkIntervalMs = Number.isFinite(options?.liveOfficialCheckMs)
+        ? Math.max(0, options.liveOfficialCheckMs)
+        : LIVE_OFFICIAL_CHECK_MS;
+      const shouldCheckLive = Boolean(getLsConnection())
+        && (Date.now() - (cached._officialCheckedAt || 0) >= checkIntervalMs);
+
+      if (!shouldCheckLive) {
+        // Refresh LRU recency
+        this.lru.delete(convId);
+        this.lru.set(convId, cached);
+        return cached;
+      }
+
+      if (this.inFlight.has(convId)) {
+        return this.inFlight.get(convId);
+      }
+
+      const livePromise = (async () => {
+        try {
+          const freshRaw = await getGeneratorMetadata(convId, { force: false });
+          if (Array.isArray(freshRaw) && freshRaw.length > 0) {
+            const freshOfficial = parseOfficialContext(freshRaw, { modelId: cached.meta?.model || '' });
+            const nextFp = officialFingerprint(freshOfficial);
+            if (nextFp !== cached._officialFp) {
+              const parsed = parseTranscriptFile(filePath, { keepFullText: true });
+              if (parsed) {
+                parsed.isFull = isFull;
+                const analyzed = analyzeSession(convId, parsed, meta || cached.meta, freshOfficial);
+                analyzed._officialCheckedAt = Date.now();
+                analyzed._officialFp = nextFp;
+                this.lru.delete(convId);
+                this.lru.set(convId, analyzed);
+                while (this.lru.size > MAX_LRU_SESSIONS) {
+                  const oldestKey = this.lru.keys().next().value;
+                  this.lru.delete(oldestKey);
+                }
+                return analyzed;
+              }
+            }
+          }
+          cached._officialCheckedAt = Date.now();
+          this.lru.delete(convId);
+          this.lru.set(convId, cached);
+          return cached;
+        } finally {
+          if (this.inFlight.get(convId) === livePromise) {
+            this.inFlight.delete(convId);
+          }
+        }
+      })();
+
+      this.inFlight.set(convId, livePromise);
+      return livePromise;
     }
 
     if (!force && this.inFlight.has(convId)) {
@@ -1917,6 +1985,9 @@ export class SessionDetailStore {
           .find(step => step.type === 'PLANNER_RESPONSE' && step.model)?.model || '';
         const official = parseOfficialContext(officialRaw, { modelId: transcriptModel });
         const analyzed = analyzeSession(convId, parsed, meta, official);
+        analyzed._officialCheckedAt = Date.now();
+        analyzed._officialFp = officialFingerprint(official);
+        this.lru.delete(convId);
         this.lru.set(convId, analyzed);
 
         // Evict oldest entry beyond LRU cap

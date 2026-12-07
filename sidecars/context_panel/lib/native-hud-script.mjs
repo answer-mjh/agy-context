@@ -27,38 +27,37 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
   const POLL_MS = 3000;
   const TTL_TICK_MS = 1000;
   const DEBOUNCE_MS = 200;
+  const CLOSE_DELAY_MS = 160;
+  const WEEK_MS = 7 * 86400000;
 
   const I18N = {
     zh: {
+      offlineBanner: 'Sidecar 休眠或未连接 · 点击打开侧边栏可自动恢复',
       ctxTitle: '上下文窗口',
-      ctxUsed: '已用 / 上限',
+      ctxUsedLabel: '已使用',
+      ctxRemaining: '剩余空间',
       ctxNative: '原生窗口',
-      ctxSource: '观测来源',
+      ctxCachedReuse: '缓存复用上下文',
+      ctxFreshInput: '本步新增输入',
       srcOfficial: '实测',
       srcPostCompact: '压缩后估算',
       srcEstimated: '估算',
       srcUnavailable: '暂不可用',
-      quotaTitle: '配额窗口',
-      quota5h: '5 小时',
-      quota7d: '周限额',
-      quotaReset: '重置',
-      quotaBurn: '消耗',
-      quotaExhaust: '预计耗尽',
-      speedTitle: '生成速度与缓存',
-      speedLatest: '最近解码',
-      speedAvg: '会话均值',
-      speedE2e: '端到端 E2E',
-      speedTtft: '平均 TTFT',
-      speedCache: '缓存命中率',
-      speedTtl: '5m TTL 空闲',
-      speedTtlWarm: '热缓存',
-      speedTtlCooling: '即将过期',
-      speedTtlCold: '已冷却',
-      speedClickHint: '点击切换 Decode / E2E',
-      gitTitle: '工作区与分支',
-      gitBranch: '当前分支',
-      gitWorkspace: '工作区',
-      gitDetached: '分离头指针 (Detached HEAD)',
+      ctxItem_messages: '消息',
+      ctxItem_systemPrompt: '系统提示',
+      ctxItem_systemTools: '系统工具',
+      ctxItem_skills: '技能',
+      ctxItem_subagents: '子智能体',
+      ctxItem_plugins: '插件',
+      ctxItem_otherOverhead: '其他开销',
+      ctxItem_mcpTools: 'MCP 工具',
+      ctxItem_rules: '规则',
+      chatChild_user: '用户输入',
+      chatChild_assistant: '助手回复',
+      chatChild_toolResults: '工具返回',
+      chatChild_injected: '注入消息',
+      chatChild_media: '媒体附件',
+      chatChild_other: '其他消息',
       bucket_systemBase: '系统提示',
       bucket_toolDefs: '工具定义',
       bucket_user: '用户输入',
@@ -69,37 +68,77 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       bucket_tools: '工具调用',
       bucket_media: '媒体附件',
       bucket_other: '其他',
+      speedTitle: '会话统计',
+      speedTurnsSteps: '轮次 / 步数',
+      speedActualModel: '实际模型',
+      speedTotalTokens: '累计 Token',
+      speedEstCost: 'API 参考费用',
+      speedAvg: '平均速度',
+      speedPeak: '峰值速度',
+      speedLatest: '最近速度',
+      speedChartTitle: '近期吞吐与缓存',
+      speedChartEmpty: '等待更多调用样本',
+      speedLegendTps: '速度 (tok/s)',
+      speedLegendCache: '缓存命中率 (%)',
+      speedOutput: '输出',
+      speedTtftShort: 'TTFT',
+      speedSrcStream: '流式',
+      speedSrcEst: '估算',
+      speedCacheHit: '缓存命中',
+      speedMoreStats: '更多统计',
+      speedE2e: '端到端 E2E',
+      speedTtl: '5m TTL 空闲',
+      speedTtlWarm: '热缓存',
+      speedTtlCooling: '即将过期',
+      speedTtlCold: '已冷却',
+      speedToolCalls: '工具调用',
+      speedCompactions: '上下文压缩',
+      speedClickHint: '点击速度表切换 Decode / E2E',
+      speedModelTime: '模型用时',
+      speedToolTime: '工具用时',
+      speedFirstToken: '首 Token 延迟',
+      quotaTitle: '账号额度',
+      quotaRefreshTitle: '刷新额度',
+      quota5h: '5h',
+      quota7d: '周',
+      quotaAhead: '超前',
+      quotaSpare: '充裕',
+      quotaOnTrack: '按当前节奏可撑至重置',
+      quotaViewAccount: '查看账号与额度',
+      quotaOpenPanelHint: '请在右侧插件栏打开 agy-context',
+      quotaCreditsUnit: 'AI Credits',
+      gitTitle: '工作区与分支',
+      gitBranch: '当前分支',
+      gitWorkspace: '工作区',
+      gitDetached: '分离头指针 (Detached HEAD)',
     },
     en: {
+      offlineBanner: 'Sidecar idle or disconnected · Open panel to resume',
       ctxTitle: 'Context Window',
-      ctxUsed: 'Used / Limit',
+      ctxUsedLabel: 'Used',
+      ctxRemaining: 'Remaining',
       ctxNative: 'Native Window',
-      ctxSource: 'Source',
+      ctxCachedReuse: 'Cached Context',
+      ctxFreshInput: 'Fresh Input',
       srcOfficial: 'Measured',
       srcPostCompact: 'Post-Compact Est.',
       srcEstimated: 'Estimated',
       srcUnavailable: 'Unavailable',
-      quotaTitle: 'Quota Windows',
-      quota5h: '5-Hour',
-      quota7d: 'Weekly',
-      quotaReset: 'Resets in',
-      quotaBurn: 'Burn rate',
-      quotaExhaust: 'Est. exhaust',
-      speedTitle: 'Speed & Cache TTL',
-      speedLatest: 'Latest Decode',
-      speedAvg: 'Session Avg',
-      speedE2e: 'End-to-End',
-      speedTtft: 'Avg TTFT',
-      speedCache: 'Cache Hit',
-      speedTtl: '5m TTL Idle',
-      speedTtlWarm: 'Warm',
-      speedTtlCooling: 'Cooling',
-      speedTtlCold: 'Cold',
-      speedClickHint: 'Click to toggle Decode / E2E',
-      gitTitle: 'Workspace & Git Branch',
-      gitBranch: 'Branch',
-      gitWorkspace: 'Workspace',
-      gitDetached: 'Detached HEAD',
+      ctxItem_messages: 'Messages',
+      ctxItem_systemPrompt: 'System Prompt',
+      ctxItem_systemTools: 'System Tools',
+      ctxItem_skills: 'Skills',
+      ctxItem_subagents: 'Subagents',
+      ctxItem_plugins: 'Plugins',
+      ctxItem_otherOverhead: 'Other Overhead',
+      ctxItem_mcpTools: 'MCP Tools',
+      ctxItem_rules: 'Rules',
+      chatChild_user: 'User',
+      chatChild_assistant: 'Assistant',
+      chatChild_toolResults: 'Tool Output',
+      chatChild_injected: 'Injected',
+      chatChild_media: 'Media',
+      chatChild_other: 'Other',
       bucket_systemBase: 'System',
       bucket_toolDefs: 'Tool Defs',
       bucket_user: 'User',
@@ -110,19 +149,74 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       bucket_tools: 'Tool Calls',
       bucket_media: 'Media',
       bucket_other: 'Other',
+      speedTitle: 'Session Stats',
+      speedTurnsSteps: 'Turns / Steps',
+      speedActualModel: 'Actual Model',
+      speedTotalTokens: 'Total Tokens',
+      speedEstCost: 'Est. API Cost',
+      speedAvg: 'Avg Speed',
+      speedPeak: 'Peak Speed',
+      speedLatest: 'Latest Speed',
+      speedChartTitle: 'Recent Throughput & Cache',
+      speedChartEmpty: 'Waiting for more call samples',
+      speedLegendTps: 'Speed (tok/s)',
+      speedLegendCache: 'Cache Hit (%)',
+      speedOutput: 'Output',
+      speedTtftShort: 'TTFT',
+      speedSrcStream: 'Stream',
+      speedSrcEst: 'Est.',
+      speedCacheHit: 'Cache Hit',
+      speedMoreStats: 'More Stats',
+      speedE2e: 'End-to-End',
+      speedTtl: '5m TTL Idle',
+      speedTtlWarm: 'Warm',
+      speedTtlCooling: 'Cooling',
+      speedTtlCold: 'Cold',
+      speedToolCalls: 'Tool Calls',
+      speedCompactions: 'Compactions',
+      speedClickHint: 'Click gauge to toggle Decode / E2E',
+      speedModelTime: 'Model Time',
+      speedToolTime: 'Tool Time',
+      speedFirstToken: 'First Token Latency',
+      quotaTitle: 'Account Quota',
+      quotaRefreshTitle: 'Refresh quota',
+      quota5h: '5h',
+      quota7d: '7d',
+      quotaAhead: 'Ahead',
+      quotaSpare: 'Spare',
+      quotaOnTrack: 'On track until reset',
+      quotaViewAccount: 'View Account & Quota',
+      quotaOpenPanelHint: 'Open agy-context in right sidebar',
+      quotaCreditsUnit: 'AI Credits',
+      gitTitle: 'Workspace & Git Branch',
+      gitBranch: 'Branch',
+      gitWorkspace: 'Workspace',
+      gitDetached: 'Detached HEAD',
     },
   };
 
+  const OFFICIAL_ITEM_COLORS = {
+    messages: '#2563eb',
+    systemPrompt: '#ea580c',
+    systemTools: '#0d9488',
+    skills: '#78716c',
+    subagents: '#6366f1',
+    plugins: '#9333ea',
+    otherOverhead: '#94a3b8',
+    mcpTools: '#64748b',
+    rules: '#a1a1aa',
+  };
+
   const BUCKET_COLORS = {
-    systemBase: '#64748b',
-    toolDefs: '#8b5cf6',
-    user: '#3b82f6',
-    injected: '#06b6d4',
-    skills: '#14b8a6',
-    assistant: '#22c55e',
+    systemBase: '#ea580c',
+    toolDefs: '#0d9488',
+    user: '#2563eb',
+    injected: '#6366f1',
+    skills: '#78716c',
+    assistant: '#3b82f6',
     thinking: '#eab308',
-    tools: '#f97316',
-    media: '#a855f7',
+    tools: '#0d9488',
+    media: '#9333ea',
     other: '#94a3b8',
   };
 
@@ -164,6 +258,16 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
   let speedMode = 'decode';
   let reqSeq = 0;
   let fetchInFlight = false;
+  let pendingForceRefresh = false;
+
+  let consecutiveTimeouts = 0;
+  let hostOffline = false;
+  let expandedCtxKey = '';
+  let moreStatsOpen = false;
+  let quotaRefreshing = false;
+  let closePopTimer = null;
+  let openPanelHintTimer = null;
+  let openPanelHintActive = false;
 
   const pendingRequests = new Map();
   let pollTimer = null;
@@ -178,8 +282,12 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     ? history.replaceState
     : null;
 
+  function isZh() {
+    return cfg.lang !== 'en';
+  }
+
   function tr(key) {
-    const dict = I18N[cfg.lang === 'en' ? 'en' : 'zh'] || I18N.zh;
+    const dict = I18N[isZh() ? 'zh' : 'en'] || I18N.zh;
     return dict[key] || I18N.en[key] || key;
   }
 
@@ -191,23 +299,65 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       .replace(/"/g, '&quot;');
   }
 
-  function fmtTokens(n) {
+  function fmtTokensLoc(n) {
     const v = Math.max(0, Number(n) || 0);
+    if (isZh()) {
+      if (v >= 10000) {
+        return (v / 10000).toFixed(v >= 1000000 ? 1 : 2) + '万';
+      }
+      return String(Math.round(v));
+    }
     if (v >= 1000000) return (v / 1000000).toFixed(v >= 10000000 ? 1 : 2) + 'M';
     if (v >= 1000) return (v / 1000).toFixed(v >= 100000 ? 0 : 1) + 'K';
     return String(Math.round(v));
   }
 
-  function fmtDuration(ms) {
+  function fmtCostUsd(usd) {
+    const v = Number(usd) || 0;
+    if (v === 0) return '$0.00';
+    if (v < 0.01) return '$' + v.toFixed(4);
+    if (v < 1) return '$' + v.toFixed(3);
+    return '$' + v.toFixed(2);
+  }
+
+  function fmtResetLoc(ms) {
     const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
     const d = Math.floor(totalSec / 86400);
     const h = Math.floor((totalSec % 86400) / 3600);
     const m = Math.floor((totalSec % 3600) / 60);
     const s = totalSec % 60;
-    if (d > 0) return d + 'd ' + h + 'h';
-    if (h > 0) return h + 'h ' + m + 'm';
-    if (m > 0) return m + 'm ' + s + 's';
-    return s + 's';
+    if (isZh()) {
+      if (d > 0) return d + '天' + h + '小时后';
+      if (h > 0) return h + '小时' + m + '分后';
+      if (m > 0) return m + '分后';
+      return s + '秒后';
+    }
+    if (d > 0) return 'in ' + d + 'd ' + h + 'h';
+    if (h > 0) return 'in ' + h + 'h ' + m + 'm';
+    if (m > 0) return 'in ' + m + 'm';
+    return 'in ' + s + 's';
+  }
+
+  function fmtElapsedLoc(ms) {
+    const v = Math.max(0, Number(ms) || 0);
+    if (v <= 0) return isZh() ? '0秒' : '0s';
+    if (v < 1000) return Math.round(v) + 'ms';
+    if (v < 60000) return (v / 1000).toFixed(1) + (isZh() ? '秒' : 's');
+    const totalSec = Math.floor(v / 1000);
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    if (h > 0) return isZh() ? (h + '小时' + m + '分') : (h + 'h ' + m + 'm');
+    return isZh() ? (m + '分' + s + '秒') : (m + 'm ' + s + 's');
+  }
+
+  function fmtInt(n) {
+    const v = Math.round(Number(n) || 0);
+    try {
+      return v.toLocaleString('en-US');
+    } catch {
+      return String(v);
+    }
   }
 
   function getConversationId() {
@@ -395,6 +545,7 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       --hud-muted: #a1a1aa;
       --hud-subtle: #71717a;
       --hud-hover-bg: rgba(255, 255, 255, 0.08);
+      --hud-row-hover: rgba(255, 255, 255, 0.06);
       --hud-track: rgba(255, 255, 255, 0.16);
       --hud-ring-neutral: #d4d4d8;
       --hud-accent: #38bdf8;
@@ -404,31 +555,53 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       --hud-border: rgba(255, 255, 255, 0.12);
       --hud-pop-bg: #18181b;
       --hud-pop-border: rgba(255, 255, 255, 0.16);
-      --hud-pop-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      --hud-pop-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+      --hud-card-bg: rgba(255, 255, 255, 0.045);
+      --hud-badge-bg: rgba(255, 255, 255, 0.1);
+      --hud-tick: #f4f4f5;
+      --hud-offline-bg: rgba(245, 158, 11, 0.14);
+      --hud-offline-border: rgba(245, 158, 11, 0.35);
+      --hud-offline-ink: #fcd34d;
+      --hud-chart-speed: #3b82f6;
+      --hud-chart-fill: rgba(59, 130, 246, 0.16);
+      --hud-chart-cache: #22c55e;
+      --hud-chart-mean: rgba(161, 161, 170, 0.5);
       color: var(--hud-ink);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
     }
     .hud-wrap[data-theme="light"] {
-      --hud-ink: #3f3f46;
+      --hud-ink: #18181b;
       --hud-muted: #71717a;
       --hud-subtle: #a1a1aa;
       --hud-hover-bg: rgba(24, 24, 27, 0.06);
-      --hud-track: rgba(24, 24, 27, 0.14);
+      --hud-row-hover: rgba(24, 24, 27, 0.045);
+      --hud-track: rgba(24, 24, 27, 0.12);
       --hud-ring-neutral: #52525b;
-      --hud-accent: #0284c7;
-      --hud-good: #3d8b40;
+      --hud-accent: #2563eb;
+      --hud-good: #16a34a;
       --hud-warn: #d97706;
       --hud-danger: #dc2626;
       --hud-border: rgba(24, 24, 27, 0.1);
       --hud-pop-bg: #ffffff;
       --hud-pop-border: rgba(24, 24, 27, 0.14);
-      --hud-pop-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+      --hud-pop-shadow: 0 12px 28px rgba(0, 0, 0, 0.14);
+      --hud-card-bg: #f4f4f5;
+      --hud-badge-bg: rgba(24, 24, 27, 0.07);
+      --hud-tick: #27272a;
+      --hud-offline-bg: rgba(217, 119, 6, 0.1);
+      --hud-offline-border: rgba(217, 119, 6, 0.32);
+      --hud-offline-ink: #92400e;
+      --hud-chart-speed: #2563eb;
+      --hud-chart-fill: rgba(37, 99, 235, 0.12);
+      --hud-chart-cache: #16a34a;
+      --hud-chart-mean: rgba(113, 113, 122, 0.45);
     }
     .hud-wrap[data-theme="hc"] {
       --hud-ink: #ffffff;
       --hud-muted: #e4e4e7;
       --hud-subtle: #d4d4d8;
-      --hud-hover-bg: rgba(255, 255, 255, 0.16);
+      --hud-hover-bg: rgba(255, 255, 255, 0.18);
+      --hud-row-hover: rgba(255, 255, 255, 0.16);
       --hud-track: rgba(255, 255, 255, 0.35);
       --hud-ring-neutral: #ffffff;
       --hud-accent: #38bdf8;
@@ -439,6 +612,20 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       --hud-pop-bg: #000000;
       --hud-pop-border: #ffffff;
       --hud-pop-shadow: 0 0 0 1px #ffffff;
+      --hud-card-bg: #111111;
+      --hud-badge-bg: rgba(255, 255, 255, 0.2);
+      --hud-tick: #ffffff;
+      --hud-offline-bg: #271a00;
+      --hud-offline-border: #facc15;
+      --hud-offline-ink: #facc15;
+      --hud-chart-speed: #60a5fa;
+      --hud-chart-fill: rgba(96, 165, 250, 0.22);
+      --hud-chart-cache: #4ade80;
+      --hud-chart-mean: rgba(255, 255, 255, 0.65);
+    }
+    .hud-wrap.is-stale {
+      opacity: 0.55;
+      transition: opacity 160ms ease;
     }
   \`;
 
@@ -591,44 +778,77 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       z-index: 2147483647;
       pointer-events: none;
       opacity: 0;
-      min-width: 224px;
-      max-width: 316px;
-      padding: 10px 12px;
-      border-radius: 10px;
+      min-width: 240px;
+      max-width: 320px;
+      padding: 12px 14px;
+      border-radius: 12px;
       border: 1px solid var(--hud-pop-border);
       background: var(--hud-pop-bg);
       color: var(--hud-ink);
       box-shadow: var(--hud-pop-shadow);
-      font-size: 11.5px;
+      font-size: 12px;
       line-height: 1.45;
       font-variant-numeric: tabular-nums;
       box-sizing: border-box;
+      user-select: none;
     }
     .hud-popover.is-open {
       opacity: 1;
+      pointer-events: auto;
     }
-    .pop-title {
-      font-size: 12px;
-      font-weight: 600;
-      margin-bottom: 6px;
+    .hud-popover.pop-w-context { width: 308px; }
+    .hud-popover.pop-w-speed { width: 312px; }
+    .hud-popover.pop-w-quota { width: 304px; }
+    .hud-popover.pop-w-git { width: 256px; }
+
+    .pop-offline {
+      margin-bottom: 8px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--hud-offline-border);
+      background: var(--hud-offline-bg);
+      color: var(--hud-offline-ink);
+      font-size: 11px;
+      line-height: 1.35;
+      font-weight: 500;
+    }
+    .pop-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
+      margin-bottom: 8px;
     }
-    .pop-row {
-      display: flex;
+    .pop-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--hud-ink);
+    }
+    .pop-pill-badge {
+      display: inline-flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 2px 0;
-    }
-    .pop-key {
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 500;
+      background: var(--hud-badge-bg);
       color: var(--hud-muted);
     }
-    .pop-val {
-      font-weight: 500;
-      text-align: right;
+    .pop-summary {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .pop-summary-main {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--hud-ink);
+    }
+    .pop-summary-sub {
+      font-size: 11.5px;
+      color: var(--hud-muted);
     }
     .pop-bar {
       display: flex;
@@ -636,30 +856,460 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       border-radius: 999px;
       overflow: hidden;
       background: var(--hud-track);
+      margin: 6px 0 8px 0;
+    }
+    .pop-bar.is-thin {
+      height: 4px;
       margin: 6px 0;
     }
     .pop-seg {
       height: 100%;
+      flex-shrink: 0;
+    }
+    .pop-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 3px 0;
+      min-height: 20px;
+    }
+    .pop-key {
+      color: var(--hud-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pop-val {
+      font-weight: 500;
+      color: var(--hud-ink);
+      text-align: right;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .pop-val-trunc {
+      max-width: 175px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+      color: var(--hud-ink);
+      text-align: right;
+    }
+    .pop-ctx-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto 46px;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 4px;
+      margin: 1px -4px;
+      border-radius: 6px;
+      font-size: 11.5px;
+    }
+    .pop-ctx-row.is-expandable {
+      cursor: pointer;
+    }
+    .pop-ctx-row.is-expandable:hover {
+      background: var(--hud-row-hover);
+    }
+    .pop-ctx-name {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      min-width: 0;
+      color: var(--hud-ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pop-ctx-row.is-muted .pop-ctx-name {
+      color: var(--hud-muted);
+    }
+    .pop-ctx-tok {
+      color: var(--hud-ink);
+      font-weight: 500;
+      text-align: right;
+      white-space: nowrap;
+    }
+    .pop-ctx-pct {
+      color: var(--hud-muted);
+      text-align: right;
+      white-space: nowrap;
+    }
+    .pop-chev {
+      display: inline-block;
+      font-size: 10px;
+      color: var(--hud-subtle);
+      transition: transform 120ms ease;
+    }
+    .pop-chev.is-open {
+      transform: rotate(90deg);
+    }
+    .pop-children {
+      margin: 2px 0 4px 12px;
+      padding-left: 8px;
+      border-left: 1px solid var(--hud-border);
+    }
+    .pop-child-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 1.5px 0;
+      font-size: 11px;
+      color: var(--hud-muted);
+    }
+    .pop-child-lbl {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pop-child-val {
+      flex-shrink: 0;
+      color: var(--hud-ink);
     }
     .pop-dot {
       display: inline-block;
-      width: 6px;
-      height: 6px;
+      width: 7px;
+      height: 7px;
       border-radius: 999px;
-      margin-right: 5px;
-      vertical-align: middle;
+      flex-shrink: 0;
     }
     .pop-div {
       height: 1px;
       background: var(--hud-border);
-      margin: 6px 0;
+      margin: 8px 0;
     }
-    .pop-hint {
-      margin-top: 6px;
+    .pop-chart-card {
+      margin: 8px 0;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--hud-card-bg);
+      border: 1px solid var(--hud-border);
+    }
+    .pop-chart-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      margin-bottom: 5px;
+    }
+    .pop-chart-title {
+      font-weight: 600;
+      color: var(--hud-ink);
+    }
+    .pop-chart-meta {
+      color: var(--hud-muted);
+      font-size: 10.5px;
+    }
+    .pop-chart-svg {
+      display: block;
+      width: 100%;
+      height: 62px;
+      overflow: visible;
+    }
+    .pop-chart-empty {
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      color: var(--hud-muted);
+    }
+    .pop-chart-legend {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-top: 4px;
       font-size: 10.5px;
       color: var(--hud-muted);
     }
+    .pop-leg-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pop-leg-line {
+      display: inline-block;
+      width: 10px;
+      height: 2px;
+      border-radius: 1px;
+    }
+    .pop-chart-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 5px;
+      font-size: 10.5px;
+      color: var(--hud-muted);
+    }
+    .pop-more-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 4px 4px;
+      margin: 2px -4px 0 -4px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--hud-muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      box-sizing: content-box;
+    }
+    .pop-more-btn:hover {
+      background: var(--hud-row-hover);
+      color: var(--hud-ink);
+    }
+    .pop-more-body {
+      margin-top: 4px;
+      padding: 4px 6px;
+      border-radius: 7px;
+      background: var(--hud-card-bg);
+    }
+    .pop-hint {
+      margin-top: 4px;
+      font-size: 10.5px;
+      color: var(--hud-muted);
+    }
+    .pop-refresh-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--hud-muted);
+      font-size: 13px;
+      cursor: pointer;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .pop-refresh-btn:hover {
+      background: var(--hud-row-hover);
+      color: var(--hud-ink);
+    }
+    .pop-refresh-btn.is-spinning {
+      animation: agyHudSpin 0.8s linear infinite;
+      color: var(--hud-accent);
+    }
+    @keyframes agyHudSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    .pop-pool-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--hud-ink);
+      margin-bottom: 5px;
+    }
+    .pop-q-row {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      margin-top: 4px;
+    }
+    .pop-q-lbl {
+      color: var(--hud-ink);
+      font-weight: 500;
+    }
+    .pop-q-reset {
+      color: var(--hud-muted);
+      font-size: 11px;
+      text-align: right;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pop-q-pct {
+      font-weight: 600;
+      color: var(--hud-ink);
+      text-align: right;
+    }
+    .pop-q-bar-wrap {
+      position: relative;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--hud-track);
+      margin: 4px 0 6px 0;
+    }
+    .pop-q-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 180ms ease;
+    }
+    .pop-q-tick {
+      position: absolute;
+      top: -2px;
+      bottom: -2px;
+      width: 2px;
+      border-radius: 1px;
+      background: var(--hud-tick);
+      transform: translateX(-1px);
+      pointer-events: none;
+    }
+    .pop-pace-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--hud-muted);
+      margin: 2px 0;
+    }
+    .pop-pace-good {
+      color: var(--hud-good);
+      font-weight: 500;
+    }
+    .pop-pace-warn {
+      color: var(--hud-warn);
+      font-weight: 500;
+    }
+    .pop-account-meta {
+      font-size: 11px;
+      color: var(--hud-muted);
+      margin-bottom: 5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pop-footer-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      padding: 5px 6px;
+      margin: 0 -6px -4px -6px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--hud-ink);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      box-sizing: content-box;
+      transition: background-color 120ms ease;
+    }
+    .pop-footer-btn:hover {
+      background: var(--hud-row-hover);
+    }
   \`;
+
+  function cancelClosePopover() {
+    if (closePopTimer) {
+      clearTimeout(closePopTimer);
+      closePopTimer = null;
+    }
+  }
+
+  function scheduleClosePopover() {
+    cancelClosePopover();
+    closePopTimer = setTimeout(() => {
+      closePopTimer = null;
+      hidePopover();
+    }, CLOSE_DELAY_MS);
+  }
+
+  function tryOpenAgyContextPanel() {
+    let clicked = false;
+    try {
+      const candidates = document.querySelectorAll('button, [role="tab"], [role="button"], a');
+      for (const el of candidates) {
+        if (!el || el.closest('[' + ROOT_ATTR + ']')) continue;
+        const label = [
+          el.getAttribute('aria-label') || '',
+          el.getAttribute('title') || '',
+          el.getAttribute('data-testid') || '',
+          el.textContent || '',
+        ].join(' ').toLowerCase();
+        if (label.includes('agy-context')) {
+          const rect = el.getBoundingClientRect();
+          if (rect && rect.width > 0 && rect.height > 0) {
+            el.click();
+            clicked = true;
+            break;
+          }
+        }
+      }
+    } catch {}
+
+    if (clicked) {
+      hidePopover();
+      return;
+    }
+
+    void callHost({ type: 'openPanel' }, 2000).catch(() => null);
+    openPanelHintActive = true;
+    if (openPanelHintTimer) clearTimeout(openPanelHintTimer);
+    if (activePillType === 'quota') {
+      refreshOpenPopoverInPlace();
+    }
+    openPanelHintTimer = setTimeout(() => {
+      openPanelHintTimer = null;
+      openPanelHintActive = false;
+      if (activePillType === 'quota') {
+        refreshOpenPopoverInPlace();
+      }
+    }, 1800);
+  }
+
+  function handlePopoverClick(ev) {
+    if (!ev || !ev.target || typeof ev.target.closest !== 'function') return;
+
+    const ctxRow = ev.target.closest('[data-ctx-toggle]');
+    if (ctxRow) {
+      ev.stopPropagation();
+      const key = ctxRow.getAttribute('data-ctx-toggle') || '';
+      expandedCtxKey = expandedCtxKey === key ? '' : key;
+      refreshOpenPopoverInPlace();
+      return;
+    }
+
+    const moreBtn = ev.target.closest('[data-speed-more]');
+    if (moreBtn) {
+      ev.stopPropagation();
+      moreStatsOpen = !moreStatsOpen;
+      refreshOpenPopoverInPlace();
+      return;
+    }
+
+    const refreshBtn = ev.target.closest('[data-quota-refresh]');
+    if (refreshBtn) {
+      ev.stopPropagation();
+      if (quotaRefreshing) return;
+      quotaRefreshing = true;
+      refreshOpenPopoverInPlace();
+      void requestSnapshot(true).finally(() => {
+        quotaRefreshing = false;
+        if (!disposed && activePillType === 'quota') {
+          refreshOpenPopoverInPlace();
+        }
+      });
+      return;
+    }
+
+    const openBtn = ev.target.closest('[data-open-panel]');
+    if (openBtn) {
+      ev.stopPropagation();
+      tryOpenAgyContextPanel();
+    }
+  }
 
   function ensurePopoverHost() {
     if (disposed || !document || !document.body) return;
@@ -675,6 +1325,9 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     popWrapEl.className = 'hud-wrap';
     popoverEl = document.createElement('div');
     popoverEl.className = 'hud-popover';
+    popoverEl.addEventListener('mouseenter', () => cancelClosePopover());
+    popoverEl.addEventListener('mouseleave', () => scheduleClosePopover());
+    popoverEl.addEventListener('click', handlePopoverClick);
     popWrapEl.appendChild(popoverEl);
     popShadow.appendChild(styleEl);
     popShadow.appendChild(popWrapEl);
@@ -847,9 +1500,15 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
         } catch {}
       }
       inlineWrapEl.classList.toggle('is-compact', compact);
+      inlineWrapEl.classList.toggle('is-stale', hostOffline);
     }
-    if (gitWrapEl) gitWrapEl.setAttribute('data-theme', theme);
-    if (popWrapEl) popWrapEl.setAttribute('data-theme', theme);
+    if (gitWrapEl) {
+      gitWrapEl.setAttribute('data-theme', theme);
+      gitWrapEl.classList.toggle('is-stale', hostOffline);
+    }
+    if (popWrapEl) {
+      popWrapEl.setAttribute('data-theme', theme);
+    }
   }
 
   function getTtlState() {
@@ -992,107 +1651,431 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       + wsPart + branchIcon + '<span class="hud-git-br">' + esc(label) + '</span></span>';
   }
 
+  function buildSmoothPath(points) {
+    if (!points.length) return '';
+    if (points.length === 1) return 'M' + points[0].x.toFixed(1) + ',' + points[0].y.toFixed(1);
+    let d = 'M' + points[0].x.toFixed(1) + ',' + points[0].y.toFixed(1);
+    for (let i = 1; i < points.length; i++) {
+      const p0 = points[i - 1];
+      const p1 = points[i];
+      const cx = ((p0.x + p1.x) / 2).toFixed(1);
+      d += ' C' + cx + ',' + p0.y.toFixed(1) + ' ' + cx + ',' + p1.y.toFixed(1) + ' ' + p1.x.toFixed(1) + ',' + p1.y.toFixed(1);
+    }
+    return d;
+  }
+
+  function renderThroughputSvg(recentCalls, avgTps) {
+    if (!Array.isArray(recentCalls) || recentCalls.length < 2) {
+      return '<div class="pop-chart-empty">' + esc(tr('speedChartEmpty')) + '</div>';
+    }
+    const w = 264;
+    const h = 62;
+    const padX = 4;
+    const padTop = 6;
+    const padBot = 6;
+    const innerW = w - padX * 2;
+    const innerH = h - padTop - padBot;
+
+    const tpsVals = recentCalls.map((c) => Math.max(0, Number(c.tps) || 0));
+    const maxTps = Math.max(10, ...tpsVals, Number(avgTps) || 0) * 1.12;
+    const stepX = innerW / Math.max(1, recentCalls.length - 1);
+
+    const speedPts = recentCalls.map((c, idx) => {
+      const x = padX + idx * stepX;
+      const v = Math.max(0, Number(c.tps) || 0);
+      const y = padTop + innerH * (1 - Math.min(1, v / maxTps));
+      return { x, y };
+    });
+    const cachePts = recentCalls.map((c, idx) => {
+      const x = padX + idx * stepX;
+      const pct = Math.max(0, Math.min(100, Number(c.cacheHitPct) || 0));
+      const y = padTop + innerH * (1 - pct / 100);
+      return { x, y };
+    });
+
+    const speedLine = buildSmoothPath(speedPts);
+    const lastSp = speedPts[speedPts.length - 1];
+    const firstSp = speedPts[0];
+    const speedArea = speedLine
+      + ' L' + lastSp.x.toFixed(1) + ',' + (h - padBot).toFixed(1)
+      + ' L' + firstSp.x.toFixed(1) + ',' + (h - padBot).toFixed(1) + ' Z';
+    const cacheLine = buildSmoothPath(cachePts);
+    const lastCa = cachePts[cachePts.length - 1];
+
+    const meanVal = Number(avgTps) > 0
+      ? Number(avgTps)
+      : (tpsVals.reduce((a, b) => a + b, 0) / Math.max(1, tpsVals.length));
+    const meanY = padTop + innerH * (1 - Math.min(1, meanVal / maxTps));
+
+    return '<svg class="pop-chart-svg" viewBox="0 0 264 62" preserveAspectRatio="none" aria-hidden="true">'
+      + '<line x1="' + padX + '" y1="' + meanY.toFixed(1) + '" x2="' + (w - padX) + '" y2="' + meanY.toFixed(1)
+      + '" stroke="var(--hud-chart-mean)" stroke-width="1" stroke-dasharray="3 3"/>'
+      + '<path d="' + speedArea + '" fill="var(--hud-chart-fill)"/>'
+      + '<path d="' + speedLine + '" fill="none" stroke="var(--hud-chart-speed)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>'
+      + '<path d="' + cacheLine + '" fill="none" stroke="var(--hud-chart-cache)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>'
+      + '<circle cx="' + lastSp.x.toFixed(1) + '" cy="' + lastSp.y.toFixed(1) + '" r="2.6" fill="var(--hud-chart-speed)"/>'
+      + '<circle cx="' + lastCa.x.toFixed(1) + '" cy="' + lastCa.y.toFixed(1) + '" r="2.4" fill="var(--hud-chart-cache)"/>'
+      + '</svg>';
+  }
+
+  function renderContextPopover(ctx) {
+    const srcLabel = ctx.compactedAfterLatestPlanner || ctx.tokenSourceReason === 'post_compaction_estimate'
+      ? tr('srcPostCompact')
+      : (ctx.tokenSource === 'measured'
+        ? tr('srcOfficial')
+        : (ctx.tokenSource === 'unavailable' ? tr('srcUnavailable') : tr('srcEstimated')));
+
+    const limit = Math.max(0, Number(ctx.compactionLimit) || 0);
+    const used = Math.max(0, Number(ctx.usedTokens) || 0);
+    const remaining = typeof ctx.remainingTokens === 'number'
+      ? Math.max(0, ctx.remainingTokens)
+      : Math.max(0, limit - used);
+    const denom = limit > 0 ? limit : Math.max(1, used);
+
+    let html = '<div class="pop-head"><span class="pop-title">' + esc(tr('ctxTitle')) + '</span>'
+      + '<span class="pop-pill-badge">' + esc(srcLabel) + '</span></div>';
+
+    html += '<div class="pop-summary">'
+      + '<span class="pop-summary-main">' + esc(tr('ctxUsedLabel') + ' ' + fmtPctText(ctx.usagePct, used)) + '</span>'
+      + '<span class="pop-summary-sub">' + esc(fmtTokensLoc(used) + ' / ' + fmtTokensLoc(limit)) + '</span>'
+      + '</div>';
+
+    const bd = ctx.breakdown && Array.isArray(ctx.breakdown.items) ? ctx.breakdown : null;
+    const isOfficialBd = Boolean(bd && bd.source === 'official' && bd.items.length > 0);
+    let items = [];
+    if (bd && bd.items.length > 0) {
+      items = bd.items.map((item) => ({
+        key: item.key,
+        tokens: Math.max(0, Number(item.tokens) || 0),
+        color: isOfficialBd ? (OFFICIAL_ITEM_COLORS[item.key] || '#94a3b8') : (BUCKET_COLORS[item.key] || '#94a3b8'),
+        label: isOfficialBd ? tr('ctxItem_' + item.key) : tr('bucket_' + item.key),
+        children: Array.isArray(item.children) ? item.children : [],
+      }));
+    } else if (ctx.composition && typeof ctx.composition === 'object') {
+      items = Object.keys(BUCKET_COLORS)
+        .map((k) => ({
+          key: k,
+          tokens: Math.max(0, Number(ctx.composition[k]) || 0),
+          color: BUCKET_COLORS[k],
+          label: tr('bucket_' + k),
+          children: [],
+        }))
+        .filter((item) => item.tokens > 0);
+    }
+
+    // Stacked progress bar (denominator = compactionLimit)
+    html += '<div class="pop-bar">';
+    let barPctSum = 0;
+    for (const item of items) {
+      if (item.tokens <= 0) continue;
+      const wPct = Math.max(0, Math.min(100 - barPctSum, (item.tokens / denom) * 100));
+      if (wPct <= 0) continue;
+      barPctSum += wPct;
+      html += '<div class="pop-seg" style="width:' + wPct.toFixed(2) + '%;background:' + item.color + ';"></div>';
+    }
+    html += '</div>';
+
+    // Breakdown rows
+    for (const item of items) {
+      const pctStr = ((item.tokens / denom) * 100).toFixed(1) + '%';
+      const hasChildren = item.children && item.children.length > 0;
+      const isOpen = hasChildren && expandedCtxKey === item.key;
+      const toggleAttr = hasChildren ? ' data-ctx-toggle="' + esc(item.key) + '"' : '';
+      html += '<div class="pop-ctx-row' + (hasChildren ? ' is-expandable' : '') + '"' + toggleAttr + '>'
+        + '<span class="pop-ctx-name"><span class="pop-dot" style="background:' + item.color + ';"></span>'
+        + '<span>' + esc(item.label) + '</span>'
+        + (hasChildren ? '<span class="pop-chev' + (isOpen ? ' is-open' : '') + '">&gt;</span>' : '')
+        + '</span>'
+        + '<span class="pop-ctx-tok">' + esc(fmtTokensLoc(item.tokens)) + '</span>'
+        + '<span class="pop-ctx-pct">' + esc(pctStr) + '</span>'
+        + '</div>';
+
+      if (isOpen) {
+        html += '<div class="pop-children">';
+        for (const ch of item.children.slice(0, 6)) {
+          const chLabel = ch.label ? String(ch.label) : tr('chatChild_' + ch.key);
+          html += '<div class="pop-child-row">'
+            + '<span class="pop-child-lbl" title="' + esc(chLabel) + '">' + esc(chLabel) + '</span>'
+            + '<span class="pop-child-val">' + esc(fmtTokensLoc(ch.tokens)) + '</span>'
+            + '</div>';
+        }
+        html += '</div>';
+      }
+    }
+
+    // Remaining row
+    const remPctStr = Math.max(0, (remaining / denom) * 100).toFixed(1) + '%';
+    html += '<div class="pop-ctx-row is-muted">'
+      + '<span class="pop-ctx-name"><span class="pop-dot" style="background:var(--hud-track);"></span>'
+      + '<span>' + esc(tr('ctxRemaining')) + '</span></span>'
+      + '<span class="pop-ctx-tok">' + esc(fmtTokensLoc(remaining)) + '</span>'
+      + '<span class="pop-ctx-pct">' + esc(remPctStr) + '</span>'
+      + '</div>';
+
+    // Step cache reuse section
+    const sc = ctx.stepCache;
+    if (sc && Number(sc.totalPromptTokens) > 0) {
+      const cachePct = Math.max(0, Math.min(100, Number(sc.cacheHitPct) || 0));
+      const freshPct = Math.max(0, Math.min(100, 100 - cachePct));
+      html += '<div class="pop-div"></div>';
+      html += '<div class="pop-bar is-thin">'
+        + '<div class="pop-seg" style="width:' + cachePct.toFixed(1) + '%;background:#2563eb;"></div>'
+        + '<div class="pop-seg" style="width:' + freshPct.toFixed(1) + '%;background:#c2410c;"></div>'
+        + '</div>';
+      html += '<div class="pop-ctx-row">'
+        + '<span class="pop-ctx-name"><span class="pop-dot" style="background:#2563eb;"></span><span>' + esc(tr('ctxCachedReuse')) + '</span></span>'
+        + '<span class="pop-ctx-tok">' + esc(fmtTokensLoc(sc.cacheReadTokens)) + '</span>'
+        + '<span class="pop-ctx-pct">' + cachePct.toFixed(1) + '%</span>'
+        + '</div>';
+      html += '<div class="pop-ctx-row">'
+        + '<span class="pop-ctx-name"><span class="pop-dot" style="background:#c2410c;"></span><span>' + esc(tr('ctxFreshInput')) + '</span></span>'
+        + '<span class="pop-ctx-tok">' + esc(fmtTokensLoc(sc.freshInputTokens)) + '</span>'
+        + '<span class="pop-ctx-pct">' + freshPct.toFixed(1) + '%</span>'
+        + '</div>';
+    }
+
+    return html;
+  }
+
+  function renderSpeedPopover(s) {
+    const sess = s.session && typeof s.session === 'object' ? s.session : {};
+    const ttl = getTtlState();
+    const recentCalls = Array.isArray(sess.recentCalls) ? sess.recentCalls : [];
+    const avgTps = Number(s.avgDecodeTps) || 0;
+    const peakTps = Number(sess.peakDecodeTps) || 0;
+    const latestTps = Number(s.latestDecodeTps) || 0;
+    const modelText = String(sess.actualModel || (isZh() ? s.modelLabelZh : s.modelLabel) || s.modelLabel || '--');
+    const srcBadge = s.speedSource === 'measured' || s.speedSource === 'official'
+      ? tr('speedSrcStream')
+      : tr('speedSrcEst');
+
+    let html = '<div class="pop-head"><span class="pop-title">' + esc(tr('speedTitle')) + '</span></div>';
+
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTurnsSteps')) + '</span>'
+      + '<span class="pop-val">' + esc((sess.turns || 0) + ' / ' + (sess.totalSteps || 0)) + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedActualModel')) + '</span>'
+      + '<span class="pop-val-trunc" title="' + esc(modelText) + '">' + esc(modelText) + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTotalTokens')) + '</span>'
+      + '<span class="pop-val">' + esc(fmtTokensLoc(sess.billableTotal || 0)) + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedEstCost')) + '</span>'
+      + '<span class="pop-val">' + esc(fmtCostUsd(sess.costUsd || 0)) + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedAvg')) + '</span>'
+      + '<span class="pop-val">' + (avgTps > 0 ? avgTps.toFixed(1) + ' tok/s' : '--') + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedPeak')) + '</span>'
+      + '<span class="pop-val">' + (peakTps > 0 ? peakTps.toFixed(1) + ' tok/s' : '--') + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedLatest')) + '</span>'
+      + '<span class="pop-val">' + (latestTps > 0 ? latestTps.toFixed(1) + ' tok/s' : '--') + '</span></div>';
+
+    // Embedded throughput & cache chart card
+    const validRecentTps = recentCalls
+      .map((c) => Number(c && c.tps) || 0)
+      .filter((v) => v > 0);
+    const recentAvgTps = validRecentTps.length > 0
+      ? (validRecentTps.reduce((a, b) => a + b, 0) / validRecentTps.length)
+      : avgTps;
+    const chartMeta = recentCalls.length > 0
+      ? (isZh()
+        ? ('近 ' + recentCalls.length + ' 次 均值 ' + recentAvgTps.toFixed(0) + ' tok/s')
+        : ('Last ' + recentCalls.length + ' · Avg ' + recentAvgTps.toFixed(0) + ' tok/s'))
+      : '';
+    html += '<div class="pop-chart-card">'
+      + '<div class="pop-chart-head"><span class="pop-chart-title">' + esc(tr('speedChartTitle')) + '</span>'
+      + '<span class="pop-chart-meta">' + esc(chartMeta) + '</span></div>'
+      + renderThroughputSvg(recentCalls, recentAvgTps)
+      + '<div class="pop-chart-legend">'
+      + '<span class="pop-leg-item"><span class="pop-leg-line" style="background:var(--hud-chart-speed);"></span>' + esc(tr('speedLegendTps')) + '</span>'
+      + '<span class="pop-leg-item"><span class="pop-leg-line" style="background:var(--hud-chart-cache);"></span>' + esc(tr('speedLegendCache')) + '</span>'
+      + '</div>'
+      + '<div class="pop-chart-foot">'
+      + '<span>' + esc(tr('speedOutput') + ' ' + fmtTokensLoc(sess.latestOutputTokens || 0) + '  ' + tr('speedTtftShort') + ' ' + fmtElapsedLoc(sess.latestTtftMs || s.avgTtftMs || 0)) + '</span>'
+      + '<span class="pop-pill-badge">' + esc(srcBadge) + '</span>'
+      + '</div>'
+      + '</div>';
+
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedCacheHit')) + '</span>'
+      + '<span class="pop-val">' + ((Number(s.cacheHitRate) || 0) * 100).toFixed(1) + '%</span></div>';
+
+    // Collapsible More Stats
+    html += '<button type="button" class="pop-more-btn" data-speed-more="1">'
+      + '<span>' + esc(tr('speedMoreStats')) + '</span>'
+      + '<span class="pop-chev' + (moreStatsOpen ? ' is-open' : '') + '">&gt;</span>'
+      + '</button>';
+    if (moreStatsOpen) {
+      html += '<div class="pop-more-body">';
+      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedE2e')) + '</span>'
+        + '<span class="pop-val">' + (Number(s.e2eTps) || 0).toFixed(1) + ' tok/s</span></div>';
+      if (ttl.hasCall) {
+        html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTtl')) + '</span>'
+          + '<span class="pop-val" data-pop-ttl-val="1">' + esc(ttl.idleSec + 's · ' + ttl.label) + '</span></div>';
+      }
+      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedToolCalls')) + '</span>'
+        + '<span class="pop-val">' + esc(fmtInt(sess.toolCalls || 0)) + '</span></div>';
+      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedCompactions')) + '</span>'
+        + '<span class="pop-val">' + esc(fmtInt(sess.checkpoints || 0)) + '</span></div>';
+      html += '<div class="pop-hint">' + esc(tr('speedClickHint')) + '</div>';
+      html += '</div>';
+    }
+
+    html += '<div class="pop-div"></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedModelTime')) + '</span>'
+      + '<span class="pop-val">' + esc(fmtElapsedLoc(sess.modelMs || 0)) + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedToolTime')) + '</span>'
+      + '<span class="pop-val">' + esc(fmtElapsedLoc(sess.toolMs || 0)) + '</span></div>';
+    html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedFirstToken')) + '</span>'
+      + '<span class="pop-val">' + esc(fmtElapsedLoc(s.avgTtftMs || 0)) + '</span></div>';
+
+    return html;
+  }
+
+  function renderQuotaPopover(quota) {
+    const now = Date.now();
+    const rawPools = Array.isArray(quota.pools) ? quota.pools.slice() : [];
+    rawPools.sort((a, b) => {
+      const aAct = a.pool === quota.activePool ? 0 : 1;
+      const bAct = b.pool === quota.activePool ? 0 : 1;
+      return aAct - bAct;
+    });
+
+    let html = '<div class="pop-head">'
+      + '<span class="pop-title">' + esc(tr('quotaTitle')) + '</span>'
+      + '<button type="button" class="pop-refresh-btn' + (quotaRefreshing ? ' is-spinning' : '')
+      + '" data-quota-refresh="1" title="' + esc(tr('quotaRefreshTitle')) + '" aria-label="' + esc(tr('quotaRefreshTitle')) + '">&#8635;</button>'
+      + '</div>';
+
+    rawPools.forEach((p, idx) => {
+      if (idx > 0) html += '<div class="pop-div"></div>';
+      const dotColor = p.pool === 'premium' ? '#a855f7' : '#2563eb';
+      html += '<div class="pop-pool-title"><span class="pop-dot" style="background:' + dotColor + ';"></span>'
+        + '<span>' + esc(p.label || p.pool) + '</span></div>';
+
+      const w5 = p.window5h;
+      if (w5 && typeof w5.remainingPct === 'number') {
+        const rem5 = Math.max(0, Math.min(100, w5.remainingPct));
+        const resetMs5 = typeof w5.resetAt === 'number' && w5.resetAt > now ? (w5.resetAt - now) : (Number(w5.timeToResetMs) || 0);
+        const resetAtAttr = typeof w5.resetAt === 'number' && w5.resetAt > 0 ? ' data-pop-reset="1" data-reset-at="' + w5.resetAt + '"' : '';
+        html += '<div class="pop-q-row">'
+          + '<span class="pop-q-lbl">' + esc(tr('quota5h')) + '</span>'
+          + '<span class="pop-q-reset"' + resetAtAttr + '>' + (resetMs5 > 0 ? esc(fmtResetLoc(resetMs5)) : '') + '</span>'
+          + '<span class="pop-q-pct">' + Math.round(rem5) + '%</span>'
+          + '</div>'
+          + '<div class="pop-q-bar-wrap">'
+          + '<div class="pop-q-bar-fill" style="width:' + rem5.toFixed(1) + '%;background:' + quotaColorForRemaining(rem5) + ';"></div>'
+          + '</div>';
+      }
+
+      const w7 = p.window7d;
+      if (w7 && typeof w7.remainingPct === 'number') {
+        const rem7 = Math.max(0, Math.min(100, w7.remainingPct));
+        const resetMs7 = typeof w7.resetAt === 'number' && w7.resetAt > now ? (w7.resetAt - now) : (Number(w7.timeToResetMs) || 0);
+        const resetAtAttr7 = typeof w7.resetAt === 'number' && w7.resetAt > 0 ? ' data-pop-reset="1" data-reset-at="' + w7.resetAt + '"' : '';
+        let tickHtml = '';
+        let paceHtml = '';
+
+        if (resetMs7 > 0) {
+          const elapsedMs = Math.max(0, Math.min(WEEK_MS, WEEK_MS - resetMs7));
+          const expectedRemPct = Math.max(0, Math.min(100, (1 - elapsedMs / WEEK_MS) * 100));
+          tickHtml = '<div class="pop-q-tick" style="left:' + expectedRemPct.toFixed(1) + '%;"></div>';
+
+          const dayNum = Math.min(7, Math.max(1, Math.floor(elapsedMs / 86400000) + 1));
+          const usedPct = Math.max(0, 100 - rem7);
+          const elapsedPct = (elapsedMs / WEEK_MS) * 100;
+          const paceDiff = Math.round(usedPct - elapsedPct);
+          const dayText = isZh() ? ('第 ' + dayNum + ' / 7 天') : ('Day ' + dayNum + ' / 7');
+          const paceStatusHtml = paceDiff > 0
+            ? '<span class="pop-pace-warn">' + esc(tr('quotaAhead') + ' ' + paceDiff + '%') + '</span>'
+            : '<span class="pop-pace-good">' + esc(tr('quotaSpare') + ' ' + Math.abs(paceDiff) + '%') + '</span>';
+
+          const remDays = Math.max(0.1, resetMs7 / 86400000);
+          const dailyBudget = Math.round(rem7 / remDays);
+          const budgetText = isZh() ? ('后续日均 ' + dailyBudget + '%/天') : ('Budget ' + dailyBudget + '%/day');
+
+          let runwayText = tr('quotaOnTrack');
+          if (w7.runway && typeof w7.runway.estExhaustMs === 'number' && w7.runway.estExhaustMs > 0) {
+            const estDays = w7.runway.estExhaustMs / 86400000;
+            runwayText = isZh() ? ('预计可撑 ' + estDays.toFixed(1) + ' 天') : ('Est. ' + estDays.toFixed(1) + 'd left');
+          } else if (usedPct > 0 && elapsedMs > 3600000) {
+            const avgDaily = usedPct / (elapsedMs / 86400000);
+            if (avgDaily > 0) {
+              const estDays = rem7 / avgDaily;
+              runwayText = isZh() ? ('预计可撑 ' + estDays.toFixed(1) + ' 天') : ('Est. ' + estDays.toFixed(1) + 'd left');
+            }
+          }
+
+          paceHtml = '<div class="pop-pace-row"><span>' + esc(dayText) + '</span>' + paceStatusHtml + '</div>'
+            + '<div class="pop-pace-row"><span>' + esc(budgetText) + '</span><span>' + esc(runwayText) + '</span></div>';
+        }
+
+        html += '<div class="pop-q-row">'
+          + '<span class="pop-q-lbl">' + esc(tr('quota7d')) + '</span>'
+          + '<span class="pop-q-reset"' + resetAtAttr7 + '>' + (resetMs7 > 0 ? esc(fmtResetLoc(resetMs7)) : '') + '</span>'
+          + '<span class="pop-q-pct">' + Math.round(rem7) + '%</span>'
+          + '</div>'
+          + '<div class="pop-q-bar-wrap">'
+          + '<div class="pop-q-bar-fill" style="width:' + rem7.toFixed(1) + '%;background:' + quotaColorForRemaining(rem7) + ';"></div>'
+          + tickHtml
+          + '</div>'
+          + paceHtml;
+      }
+    });
+
+    // Footer: account plan / credits summary + sidebar open entry
+    html += '<div class="pop-div"></div>';
+    const acc = quota.account;
+    if (acc && (acc.planName || acc.totalCredits != null)) {
+      const metaParts = [];
+      if (acc.planName) metaParts.push(String(acc.planName));
+      if (acc.totalCredits != null) metaParts.push(fmtInt(acc.totalCredits) + ' ' + tr('quotaCreditsUnit'));
+      if (metaParts.length > 0) {
+        html += '<div class="pop-account-meta">' + esc(metaParts.join(' · ')) + '</div>';
+      }
+    }
+    const btnLabel = openPanelHintActive ? tr('quotaOpenPanelHint') : tr('quotaViewAccount');
+    html += '<button type="button" class="pop-footer-btn" data-open-panel="1">'
+      + '<span>' + esc(btnLabel) + '</span>'
+      + '<span class="pop-chev">&gt;</span>'
+      + '</button>';
+
+    return html;
+  }
+
   function renderPopoverHtml(type) {
     if (!snapshot) return '';
+    let body = '';
     if (type === 'context' && snapshot.context) {
-      const ctx = snapshot.context;
-      const srcLabel = ctx.compactedAfterLatestPlanner || ctx.tokenSourceReason === 'post_compaction_estimate'
-        ? tr('srcPostCompact')
-        : (ctx.tokenSource === 'measured'
-          ? tr('srcOfficial')
-          : (ctx.tokenSource === 'unavailable' ? tr('srcUnavailable') : tr('srcEstimated')));
-      let html = '<div class="pop-title"><span>' + esc(tr('ctxTitle')) + '</span><span>' + esc(fmtPctText(ctx.usagePct, ctx.usedTokens)) + '</span></div>';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('ctxUsed')) + '</span><span class="pop-val">'
-        + esc(fmtTokens(ctx.usedTokens) + ' / ' + fmtTokens(ctx.compactionLimit)) + '</span></div>';
-      if (ctx.nativeLimit && ctx.nativeLimit !== ctx.compactionLimit) {
-        html += '<div class="pop-row"><span class="pop-key">' + esc(tr('ctxNative')) + '</span><span class="pop-val">'
-          + esc(fmtTokens(ctx.nativeLimit) + ' (' + (Number(ctx.nativeUsagePct) || 0).toFixed(1) + '%)') + '</span></div>';
-      }
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('ctxSource')) + '</span><span class="pop-val">' + esc(srcLabel) + '</span></div>';
-
-      const comp = ctx.composition && typeof ctx.composition === 'object' ? ctx.composition : null;
-      if (comp) {
-        const entries = Object.keys(BUCKET_COLORS)
-          .map((k) => ({ key: k, val: Math.max(0, Number(comp[k]) || 0), color: BUCKET_COLORS[k] }))
-          .filter((e) => e.val > 0);
-        const total = entries.reduce((acc, e) => acc + e.val, 0);
-        if (total > 0) {
-          html += '<div class="pop-bar">';
-          for (const e of entries) {
-            html += '<div class="pop-seg" style="width:' + ((e.val / total) * 100).toFixed(2) + '%;background:' + e.color + ';"></div>';
-          }
-          html += '</div>';
-          const top4 = entries.slice().sort((a, b) => b.val - a.val).slice(0, 4);
-          for (const e of top4) {
-            html += '<div class="pop-row"><span class="pop-key"><span class="pop-dot" style="background:' + e.color + '"></span>'
-              + esc(tr('bucket_' + e.key)) + '</span><span class="pop-val">' + esc(fmtTokens(e.val)) + '</span></div>';
-          }
-        }
-      }
-      return html;
-    }
-
-    if (type === 'quota' && snapshot.quota && Array.isArray(snapshot.quota.pools)) {
-      let html = '<div class="pop-title"><span>' + esc(tr('quotaTitle')) + '</span></div>';
-      const now = Date.now();
-      snapshot.quota.pools.forEach((p, idx) => {
-        if (idx > 0) html += '<div class="pop-div"></div>';
-        html += '<div class="pop-row"><span class="pop-val">' + esc(p.label || p.pool) + '</span></div>';
-        const renderWin = (label, win) => {
-          if (!win || typeof win.remainingPct !== 'number') return;
-          const resetMs = typeof win.resetAt === 'number' && win.resetAt > now ? (win.resetAt - now) : (win.timeToResetMs || 0);
-          html += '<div class="pop-row"><span class="pop-key">' + esc(label) + '</span><span class="pop-val">'
-            + Math.round(win.remainingPct) + '%' + (resetMs > 0 ? ' · ' + esc(tr('quotaReset') + ' ' + fmtDuration(resetMs)) : '')
-            + '</span></div>';
-          if (win.runway && typeof win.runway.burnRatePctPerHour === 'number' && win.runway.burnRatePctPerHour > 0) {
-            html += '<div class="pop-row"><span class="pop-key">' + esc(tr('quotaBurn')) + '</span><span class="pop-val">'
-              + win.runway.burnRatePctPerHour.toFixed(1) + '%/h'
-              + (win.runway.estExhaustMs ? ' · ' + esc(tr('quotaExhaust') + ' ' + fmtDuration(win.runway.estExhaustMs)) : '')
-              + '</span></div>';
-          }
-        };
-        renderWin(tr('quota5h'), p.window5h);
-        renderWin(tr('quota7d'), p.window7d);
-      });
-      return html;
-    }
-
-    if (type === 'speed' && snapshot.speed) {
-      const s = snapshot.speed;
-      const ttl = getTtlState();
-      let html = '<div class="pop-title"><span>' + esc(tr('speedTitle')) + '</span><span>' + esc(speedMode.toUpperCase()) + '</span></div>';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedLatest')) + '</span><span class="pop-val">'
-        + (s.latestDecodeTps ? Number(s.latestDecodeTps).toFixed(1) + ' tok/s' : '--') + '</span></div>';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedAvg')) + '</span><span class="pop-val">'
-        + (Number(s.avgDecodeTps) || 0).toFixed(1) + ' tok/s</span></div>';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedE2e')) + '</span><span class="pop-val">'
-        + (Number(s.e2eTps) || 0).toFixed(1) + ' tok/s</span></div>';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTtft')) + '</span><span class="pop-val">'
-        + Math.round(Number(s.avgTtftMs) || 0) + ' ms</span></div>';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedCache')) + '</span><span class="pop-val">'
-        + ((Number(s.cacheHitRate) || 0) * 100).toFixed(1) + '%</span></div>';
-      if (ttl.hasCall) {
-        html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTtl')) + '</span><span class="pop-val">'
-          + ttl.idleSec + 's · ' + esc(ttl.label) + '</span></div>';
-      }
-      html += '<div class="pop-hint">' + esc(tr('speedClickHint')) + '</div>';
-      return html;
-    }
-
-    if (type === 'git' && snapshot.git) {
+      body = renderContextPopover(snapshot.context);
+    } else if (type === 'quota' && snapshot.quota && Array.isArray(snapshot.quota.pools)) {
+      body = renderQuotaPopover(snapshot.quota);
+    } else if (type === 'speed' && snapshot.speed) {
+      body = renderSpeedPopover(snapshot.speed);
+    } else if (type === 'git' && snapshot.git) {
       const g = snapshot.git;
-      let html = '<div class="pop-title"><span>' + esc(tr('gitTitle')) + '</span></div>';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('gitBranch')) + '</span><span class="pop-val">' + esc(g.branch) + '</span></div>';
-      if (g.detached) {
-        html += '<div class="pop-row"><span class="pop-key">HEAD</span><span class="pop-val">' + esc(tr('gitDetached')) + '</span></div>';
-      }
-      if (g.workspaceName) {
-        html += '<div class="pop-row"><span class="pop-key">' + esc(tr('gitWorkspace')) + '</span><span class="pop-val">' + esc(g.workspaceName) + '</span></div>';
-      }
-      return html;
+      body = '<div class="pop-head"><span class="pop-title">' + esc(tr('gitTitle')) + '</span></div>'
+        + '<div class="pop-row"><span class="pop-key">' + esc(tr('gitBranch')) + '</span><span class="pop-val">' + esc(g.branch) + '</span></div>'
+        + (g.detached ? '<div class="pop-row"><span class="pop-key">HEAD</span><span class="pop-val">' + esc(tr('gitDetached')) + '</span></div>' : '')
+        + (g.workspaceName ? '<div class="pop-row"><span class="pop-key">' + esc(tr('gitWorkspace')) + '</span><span class="pop-val">' + esc(g.workspaceName) + '</span></div>' : '');
     }
+    if (!body) return '';
+    const offlineHtml = hostOffline
+      ? '<div class="pop-offline">' + esc(tr('offlineBanner')) + '</div>'
+      : '';
+    return offlineHtml + body;
+  }
 
-    return '';
+  function positionPopover(anchorEl) {
+    if (!popoverEl || !anchorEl) return;
+    const anchorRect = anchorEl.getBoundingClientRect();
+    const popRect = popoverEl.getBoundingClientRect();
+    const vw = window.innerWidth || 1024;
+    let top = anchorRect.top - popRect.height - 8;
+    if (top < 8) {
+      top = anchorRect.bottom + 8;
+    }
+    let left = anchorRect.left + (anchorRect.width - popRect.width) / 2;
+    const maxLeft = Math.max(8, vw - popRect.width - 8);
+    if (left < 8) left = 8;
+    if (left > maxLeft) left = maxLeft;
+    popoverEl.style.top = Math.round(top) + 'px';
+    popoverEl.style.left = Math.round(left) + 'px';
   }
 
   function showPopover(type, anchorEl) {
@@ -1106,26 +2089,27 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     syncThemeAndCompact();
     activePillType = type;
     activePillEl = anchorEl;
+    popoverEl.className = 'hud-popover is-open pop-w-' + type;
     popoverEl.innerHTML = html;
-    popoverEl.classList.add('is-open');
+    positionPopover(anchorEl);
+  }
 
-    const anchorRect = anchorEl.getBoundingClientRect();
-    const popRect = popoverEl.getBoundingClientRect();
-    const vw = window.innerWidth || 1024;
-    let top = anchorRect.top - popRect.height - 8;
-    if (top < 8) {
-      top = anchorRect.bottom + 8;
+  function refreshOpenPopoverInPlace() {
+    if (!activePillType || !popoverEl || !popoverEl.classList.contains('is-open')) return;
+    const html = renderPopoverHtml(activePillType);
+    if (!html) {
+      hidePopover();
+      return;
     }
-    let left = anchorRect.left + (anchorRect.width - popRect.width) / 2;
-    const maxLeft = Math.max(8, vw - popRect.width - 8);
-    if (left < 8) left = 8;
-    if (left > maxLeft) left = maxLeft;
-
-    popoverEl.style.top = Math.round(top) + 'px';
-    popoverEl.style.left = Math.round(left) + 'px';
+    popoverEl.className = 'hud-popover is-open pop-w-' + activePillType;
+    popoverEl.innerHTML = html;
+    if (activePillEl && activePillEl.isConnected) {
+      positionPopover(activePillEl);
+    }
   }
 
   function hidePopover() {
+    cancelClosePopover();
     activePillType = '';
     activePillEl = null;
     if (!popoverEl) return;
@@ -1137,12 +2121,25 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
   function refreshLocalTtlOnly() {
     if (!inlineBarEl) return;
     const dot = inlineBarEl.querySelector('[data-hud-ttl-dot]');
+    const ttl = getTtlState();
     if (dot) {
-      const ttl = getTtlState();
       dot.className = 'hud-dot ' + ttl.cls;
     }
-    if (activePillType && activePillEl && activePillEl.isConnected) {
-      showPopover(activePillType, activePillEl);
+    if (!popoverEl || !popoverEl.classList.contains('is-open')) return;
+    if (activePillType === 'speed' && moreStatsOpen && ttl.hasCall) {
+      const ttlNode = popoverEl.querySelector('[data-pop-ttl-val]');
+      if (ttlNode) {
+        ttlNode.textContent = ttl.idleSec + 's · ' + ttl.label;
+      }
+    } else if (activePillType === 'quota') {
+      const now = Date.now();
+      const resetNodes = popoverEl.querySelectorAll('[data-pop-reset]');
+      resetNodes.forEach((node) => {
+        const resetAt = Number(node.getAttribute('data-reset-at')) || 0;
+        if (resetAt > now) {
+          node.textContent = fmtResetLoc(resetAt - now);
+        }
+      });
     }
   }
 
@@ -1151,8 +2148,13 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     const pills = container.querySelectorAll('[data-hud-pill]');
     pills.forEach((pill) => {
       const type = pill.getAttribute('data-hud-pill');
-      pill.addEventListener('mouseenter', () => showPopover(type, pill));
-      pill.addEventListener('mouseleave', () => hidePopover());
+      pill.addEventListener('mouseenter', () => {
+        cancelClosePopover();
+        showPopover(type, pill);
+      });
+      pill.addEventListener('mouseleave', () => {
+        scheduleClosePopover();
+      });
       if (type === 'speed') {
         pill.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -1165,10 +2167,20 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     });
   }
 
+  function findPillByType(type) {
+    if (!type) return null;
+    const sel = '[data-hud-pill="' + type + '"]';
+    return (inlineBarEl && inlineBarEl.querySelector(sel))
+      || (gitBarEl && gitBarEl.querySelector(sel))
+      || null;
+  }
+
   function renderBar() {
     if (disposed) return;
     if (!ensureMounted() || !inlineBarEl) return;
     syncThemeAndCompact();
+
+    const prevOpenType = (popoverEl && popoverEl.classList.contains('is-open')) ? activePillType : '';
 
     // Order right next to model selector: Context Ring -> Speed Gauge -> Dual-Ring Quota
     const parts = [];
@@ -1199,10 +2211,25 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     } else {
       unmountGitDom();
     }
+
+    // Preserve open popover & expanded state smoothly in place
+    if (prevOpenType) {
+      const nextAnchor = findPillByType(prevOpenType);
+      if (nextAnchor) {
+        activePillEl = nextAnchor;
+        refreshOpenPopoverInPlace();
+      } else {
+        hidePopover();
+      }
+    }
   }
 
   async function requestSnapshot(force = false) {
-    if (disposed || fetchInFlight) return;
+    if (disposed) return;
+    if (fetchInFlight) {
+      if (force) pendingForceRefresh = true;
+      return;
+    }
     if (!force && document && document.hidden === true) return;
     const convId = getConversationId();
     if (convId !== currentConvId) {
@@ -1217,8 +2244,26 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
         rev: force ? '' : lastRev,
         force: Boolean(force),
       });
-      if (disposed || !reply) return;
+      if (disposed) return;
+      if (!reply) {
+        consecutiveTimeouts++;
+        if (consecutiveTimeouts >= 2 && !hostOffline) {
+          hostOffline = true;
+          syncThemeAndCompact();
+          refreshOpenPopoverInPlace();
+        }
+        return;
+      }
+
+      consecutiveTimeouts = 0;
+      const wasOffline = hostOffline;
+      if (wasOffline) {
+        hostOffline = false;
+        syncThemeAndCompact();
+      }
+
       if (reply.unchanged === true) {
+        if (wasOffline) refreshOpenPopoverInPlace();
         refreshLocalTtlOnly();
         return;
       }
@@ -1229,6 +2274,10 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       }
     } finally {
       fetchInFlight = false;
+      if (pendingForceRefresh && !disposed) {
+        pendingForceRefresh = false;
+        void requestSnapshot(true);
+      }
     }
   }
 
@@ -1238,6 +2287,7 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     if (nextConv !== currentConvId) {
       currentConvId = nextConv;
       lastRev = '';
+      expandedCtxKey = '';
       hidePopover();
       void requestSnapshot(true);
     }
@@ -1252,6 +2302,11 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     } else {
       hidePopover();
     }
+  }
+
+  function handleFocus() {
+    if (disposed) return;
+    void requestSnapshot(false);
   }
 
   function handleResize() {
@@ -1286,6 +2341,8 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     if (ttlTimer) { clearInterval(ttlTimer); ttlTimer = null; }
     if (observerDebounce) { clearTimeout(observerDebounce); observerDebounce = null; }
+    if (closePopTimer) { clearTimeout(closePopTimer); closePopTimer = null; }
+    if (openPanelHintTimer) { clearTimeout(openPanelHintTimer); openPanelHintTimer = null; }
     if (observer) {
       try { observer.disconnect(); } catch {}
       observer = null;
@@ -1303,6 +2360,7 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
     }
     try {
       window.removeEventListener('popstate', handleRouteChange);
+      window.removeEventListener('focus', handleFocus);
       window.removeEventListener('scroll', hidePopover, true);
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1320,6 +2378,9 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
       conversationId: currentConvId,
       rev: lastRev,
       speedMode,
+      hostOffline,
+      expandedCtxKey,
+      moreStatsOpen,
       config: Object.assign({}, cfg),
       snapshot,
     };
@@ -1342,6 +2403,7 @@ export function buildNativeHudScript({ version = '0.1.8', config = {} } = {}) {
 
   try {
     window.addEventListener('popstate', handleRouteChange);
+    window.addEventListener('focus', handleFocus);
     window.addEventListener('scroll', hidePopover, true);
     window.addEventListener('resize', handleResize);
     document.addEventListener('visibilitychange', handleVisibilityChange);

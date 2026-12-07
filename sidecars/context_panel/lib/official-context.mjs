@@ -776,7 +776,13 @@ export function parseOfficialContext(generatorMetadata, options = {}) {
     }
 
     if (isInjectedGroup(type)) {
-      fixed.rules += tokens;
+      if (type === 'TOKEN_TYPE_PLUGINS') {
+        fixed.plugins += tokens;
+      } else if (type === 'TOKEN_TYPE_SUBAGENTS') {
+        fixed.subagents += tokens;
+      } else {
+        fixed.rules += tokens;
+      }
       buckets.injected += tokens;
       continue;
     }

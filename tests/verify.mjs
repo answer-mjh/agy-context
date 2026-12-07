@@ -18,6 +18,7 @@ import {
   classifyCacheStart,
   evaluateCallSpeed,
   officialCompositionWithSplit,
+  officialFixedTotals,
   parseDurationMs,
   parseOfficialContext,
 } from '../sidecars/context_panel/lib/official-context.mjs';
@@ -1882,6 +1883,331 @@ async function run() {
         assert.ok(typeof enVal === 'string' && enVal.trim().length > 0 && enVal !== k, `en.${k} must resolve`);
       }
       console.log('[verify] TASK-05 Native HUD script, router wiring & i18n symmetry OK');
+    }
+
+    // 14. TASK-06: Official plugins/subagents/rules split, live SessionDetailStore refresh, HUD snapshot fields & host self-heal
+    {
+      // 14a. official-context independent split for plugins / subagents / rules
+      const splitParsed = parseOfficialContext([
+        {
+          stepIndices: [1],
+          chatModel: {
+            model: 'gemini-4-neon-high',
+            usage: { inputTokens: 12000, cacheReadTokens: 38000, outputTokens: 400 },
+            chatStartMetadata: {
+              contextWindowMetadata: {
+                estimatedTokensUsed: 50000,
+                maxContextTokens: 1000000,
+                tokenBreakdown: {
+                  groups: [
+                    { type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 10000 },
+                    { type: 'TOKEN_TYPE_TOOLS', numTokens: 8000 },
+                    { type: 'TOKEN_TYPE_MCP_TOOLS', numTokens: 2000 },
+                    { type: 'TOKEN_TYPE_SKILLS', numTokens: 3000 },
+                    { type: 'TOKEN_TYPE_PLUGINS', numTokens: 1500 },
+                    { type: 'TOKEN_TYPE_SUBAGENTS', numTokens: 2500 },
+                    { type: 'TOKEN_TYPE_RULES', numTokens: 1000 },
+                    { type: 'TOKEN_TYPE_CHAT_MESSAGES', numTokens: 22000, children: [{ name: '0: USER_INPUT', numTokens: 22000 }] },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      ]);
+      assert.ok(splitParsed && splitParsed.hasBreakdown);
+      assert.equal(splitParsed.fixed.plugins, 1500);
+      assert.equal(splitParsed.fixed.subagents, 2500);
+      assert.equal(splitParsed.fixed.rules, 1000);
+      assert.equal(officialFixedTotals(splitParsed).injected, 5000);
+
+      // 14b. SessionDetailStore live official metadata refresh even when transcript mtimeMs/size unchanged
+      const liveTmp = mkdtempSync(join(tmpdir(), 'agy-live-official-'));
+      const prevAgyDirLive = process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+      const prevLsAddrLive = process.env.ANTIGRAVITY_LS_ADDRESS;
+      const prevLsTokenLive = process.env.ANTIGRAVITY_CSRF_TOKEN;
+      let lsStage = 1;
+      const mockLsServer = createHttpServer((req, res) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (lsStage === 1) {
+          res.end(JSON.stringify({
+            generatorMetadata: [
+              {
+                stepIndices: [1],
+                chatModel: {
+                  model: 'gemini-4-neon-high',
+                  usage: { inputTokens: 10000, cacheReadTokens: 40000, outputTokens: 200 },
+                  streamingDuration: '2.0s',
+                  timeToFirstToken: '0.5s',
+                  chatStartMetadata: {
+                    contextWindowMetadata: {
+                      estimatedTokensUsed: 50000,
+                      maxContextTokens: 1000000,
+                      tokenBreakdown: {
+                        groups: [{ type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 10000 }],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          }));
+        } else {
+          res.end(JSON.stringify({
+            generatorMetadata: [
+              {
+                stepIndices: [1],
+                chatModel: {
+                  model: 'gemini-4-neon-high',
+                  usage: { inputTokens: 10000, cacheReadTokens: 40000, outputTokens: 200 },
+                  streamingDuration: '2.0s',
+                  timeToFirstToken: '0.5s',
+                },
+              },
+              {
+                stepIndices: [3],
+                chatModel: {
+                  model: 'gemini-4-neon-high',
+                  usage: { inputTokens: 20000, cacheReadTokens: 100000, outputTokens: 600 },
+                  streamingDuration: '4.0s',
+                  timeToFirstToken: '0.6s',
+                  chatStartMetadata: {
+                    contextWindowMetadata: {
+                      estimatedTokensUsed: 120000,
+                      maxContextTokens: 1000000,
+                      tokenBreakdown: {
+                        groups: [{ type: 'TOKEN_TYPE_SYSTEM_PROMPT', numTokens: 10000 }],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          }));
+        }
+      });
+
+      try {
+        await new Promise((resolve) => mockLsServer.listen(0, '127.0.0.1', resolve));
+        const lsPort = mockLsServer.address().port;
+        process.env.ANTIGRAVITY_LS_ADDRESS = `http://127.0.0.1:${lsPort}`;
+        process.env.ANTIGRAVITY_CSRF_TOKEN = 'test-csrf-live';
+        clearLsCache();
+
+        const convIdLive = 'conv-live-official-1';
+        const brainDirLive = join(liveTmp, 'brain');
+        const logDirLive = join(brainDirLive, convIdLive, '.system_generated', 'logs');
+        mkdirSync(logDirLive, { recursive: true });
+        const nowIsoLive = new Date().toISOString();
+        writeFileSync(
+          join(logDirLive, 'transcript.jsonl'),
+          [
+            JSON.stringify({ step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: nowIsoLive, content: 'hi' }),
+            JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: nowIsoLive, model: 'gemini-4-neon-high', input_tokens: 1000, output_tokens: 200, duration_ms: 1500, content: 'ok', tool_calls: [] }),
+          ].join('\n') + '\n',
+          'utf8'
+        );
+        process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = liveTmp;
+
+        const liveStore = new SessionDetailStore();
+        const firstLoaded = await liveStore.load(convIdLive, { id: convIdLive, title: 'Live' }, { force: false });
+        assert.ok(firstLoaded);
+        assert.equal(firstLoaded.currentContext.usedTokens, 50200);
+
+        lsStage = 2;
+        clearLsCache();
+        firstLoaded._officialCheckedAt = Date.now() - 5000;
+        const refreshedLoaded = await liveStore.load(convIdLive, { id: convIdLive, title: 'Live' }, { force: false });
+        assert.ok(refreshedLoaded);
+        assert.equal(refreshedLoaded.currentContext.usedTokens, 120600, 'SessionDetailStore must rebuild cache when official metadata fingerprint changes');
+      } finally {
+        await new Promise((resolve) => mockLsServer.close(resolve));
+        clearLsCache();
+        if (prevAgyDirLive === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+        else process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = prevAgyDirLive;
+        if (prevLsAddrLive === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+        else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddrLive;
+        if (prevLsTokenLive === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+        else process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsTokenLive;
+        rmSync(liveTmp, { recursive: true, force: true });
+      }
+
+      // 14c. buildHudSnapshot new breakdown, stepCache, speed.session, meta fallback & rev stability
+      const mockSteps = Array.from({ length: 16 }, (_, idx) => ({
+        seq: idx,
+        actualModel: 'gemini-4-neon',
+        model: 'gemini-4-neon',
+        displayTokensPerSec: 110 + idx * 5,
+        tokensPerSec: 110 + idx * 5,
+        ttftMs: 1200 + idx * 50,
+        actual: {
+          outputTokens: 300 + idx * 10,
+          totalPromptTokens: 100000,
+          cacheReadTokens: 90000,
+          cacheHitRate: 0.9,
+        },
+      }));
+      const mockOverview = {
+        id: 'conv-snap-6',
+        meta: {
+          id: 'conv-snap-6',
+          model: 'gemini-4-neon',
+          modelLabel: 'Gemini 4 Neon',
+          modelLabelZh: 'Gemini 4 Neon',
+          workspacePath: '',
+          workspaceName: '',
+        },
+        currentContext: {
+          usedTokens: 484300,
+          contextWindow: 786400,
+          nativeContextWindow: 1000000,
+          usagePct: 61.6,
+          nativeUsagePct: 48.4,
+          tokenSource: 'measured',
+          tokenSourceReason: 'official_breakdown',
+          compactedAfterLatestPlanner: false,
+          actual: {
+            inputTokens: 12000,
+            cacheCreationTokens: 3000,
+            cacheReadTokens: 469300,
+            totalPromptTokens: 484300,
+          },
+          official: {
+            hasBreakdown: true,
+            fixed: {
+              systemPrompt: 32000,
+              tools: 24000,
+              mcpTools: 6000,
+              skills: 9000,
+              subagents: 4000,
+              plugins: 3500,
+              rules: 2500,
+              media: 1000,
+              other: 2300,
+            },
+            chat: {
+              total: 400000,
+              user: 60000,
+              assistant: 180000,
+              toolResults: 150000,
+              injected: 10000,
+              media: 0,
+              other: 0,
+            },
+            sections: [
+              { title: 'Base Instructions', tokenType: 'TOKEN_TYPE_SYSTEM_PROMPT', tokens: 32000 },
+              { title: 'My Skill', tokenType: 'TOKEN_TYPE_SKILLS', tokens: 9000 },
+              { title: 'Subagent A', tokenType: 'TOKEN_TYPE_SUBAGENTS', tokens: 4000 },
+              { title: 'Plugin A', tokenType: 'TOKEN_TYPE_PLUGINS', tokens: 3500 },
+              { title: 'AGENTS.md', tokenType: 'TOKEN_TYPE_RULES', tokens: 2500 },
+            ],
+            tools: [
+              { name: 'read_file', tokens: 12000 },
+              { name: 'mcp_github_search', tokens: 6000 },
+            ],
+          },
+        },
+        stats: {
+          context: { turns: 12, totalSteps: 372, requests: 16, toolCalls: 48, checkpoints: 2, cost: 10.8512 },
+          tokens: { billableTotal: 31765000, plannerCacheHitRate: 0.945, cacheTtl: { lastCallMs: 1700000000000 } },
+          timing: { latestOutputTokensPerSec: 148.2, outputTokensPerSec: 139.9, endToEndTokensPerSec: 92.4, avgTtftMs: 9500, speedSource: 'measured', modelMs: 1838000, toolMs: 1584000 },
+        },
+        timeline: { steps: mockSteps },
+      };
+      const snapOpts = {
+        conversationId: 'conv-snap-6',
+        projectionStore: { listSessionsFast: async () => [] },
+        detailStore: { getOverview: async () => mockOverview },
+        getQuotaSummary: async () => null,
+        getStatus: async () => null,
+        readMetaMap: async () => new Map([['conv-snap-6', { title: 'Fallback Title', workspacePath: '/mock/ws', workspaceName: 'mock-ws', status: '' }]]),
+        resolveBranch: (wsPath) => ({ available: Boolean(wsPath), branch: 'feat/task-06', detached: false }),
+      };
+      const hudSnapA = await buildHudSnapshot(snapOpts);
+      await new Promise((r) => setTimeout(r, 25));
+      const hudSnapB = await buildHudSnapshot(snapOpts);
+      assert.equal(hudSnapA.rev, hudSnapB.rev, 'buildHudSnapshot rev must stay stable across 25ms');
+      assert.equal(hudSnapA.context.remainingTokens, 786400 - 484300);
+      assert.equal(hudSnapA.context.breakdown.source, 'official');
+      assert.deepEqual(
+        hudSnapA.context.breakdown.items.map((i) => i.key),
+        ['messages', 'systemPrompt', 'systemTools', 'skills', 'subagents', 'plugins', 'otherOverhead', 'mcpTools', 'rules']
+      );
+      assert.ok(hudSnapA.context.stepCache && hudSnapA.context.stepCache.freshInputTokens === 15000);
+      assert.equal(hudSnapA.speed.session.turns, 12);
+      assert.equal(hudSnapA.speed.session.totalSteps, 372);
+      assert.equal(hudSnapA.speed.session.costUsd, 10.8512);
+      assert.equal(hudSnapA.speed.session.peakDecodeTps, 185);
+      assert.equal(hudSnapA.speed.session.recentCalls.length, 14);
+      assert.equal(hudSnapA.git.available, true);
+      assert.equal(hudSnapA.git.branch, 'feat/task-06');
+      assert.equal(hudSnapA.git.workspaceName, 'mock-ws');
+
+      // 14d. native-hud-script syntax, zh/en I18N symmetry & interactive markers
+      const hudSrc6 = buildNativeHudScript({ version: '0.1.8', config: { lang: 'zh', themeMode: 'auto' } });
+      assert.doesNotThrow(() => new vm.Script(hudSrc6), 'TASK-06 native-hud-script must parse cleanly');
+      assert.ok(hudSrc6.includes('data-quota-refresh'), 'quota card must include refresh button');
+      assert.ok(hudSrc6.includes('data-open-panel'), 'quota card must include open-panel footer entry');
+      assert.ok(hudSrc6.includes('is-stale'), 'HUD must include offline stale state class');
+      assert.ok(hudSrc6.includes('pop-chart-svg'), 'speed card must include SVG throughput & cache chart');
+      assert.ok(hudSrc6.includes('data-ctx-toggle'), 'context card must support expandable breakdown rows');
+      assert.ok(hudSrc6.includes('data-speed-more'), 'speed card must support collapsible more stats');
+      const i18nMatch = hudSrc6.match(/const I18N = (\{[\s\S]*?\n  \});/);
+      assert.ok(i18nMatch, 'must extract I18N block from native-hud-script');
+      const extractedI18n = vm.runInNewContext(`(${i18nMatch[1]})`);
+      const zhKeys6 = Object.keys(extractedI18n.zh).sort();
+      const enKeys6 = Object.keys(extractedI18n.en).sort();
+      assert.deepEqual(zhKeys6, enKeys6, 'native-hud-script zh and en I18N keys must be strictly symmetric');
+      for (const k of zhKeys6) {
+        assert.ok(typeof extractedI18n.zh[k] === 'string' && extractedI18n.zh[k].trim().length > 0, `hud zh.${k} non-empty`);
+        assert.ok(typeof extractedI18n.en[k] === 'string' && extractedI18n.en[k].trim().length > 0, `hud en.${k} non-empty`);
+      }
+
+      // 14e. native-hud-host periodic liveness probe & self-healing re-injection
+      let healConnects = 0;
+      let probeAlive = true;
+      const healHost = createNativeHudHost({
+        version: '0.1.8',
+        portFile: 'mock-heal-port',
+        pollIntervalMs: 60000,
+        getPrefs: () => ({ nativeHudEnabled: true, lang: 'zh', themeMode: 'dark' }),
+        getHudSnapshot: async () => null,
+        readPort: () => 9222,
+        discoverTargets: async () => [{
+          id: 'heal-target-1',
+          type: 'page',
+          title: 'Antigravity',
+          url: 'https://127.0.0.1:12345/c/heal-1',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/heal-1',
+        }],
+        connectTarget: async () => {
+          healConnects++;
+          let open = true;
+          return {
+            async send(method, params = {}) {
+              if (method === 'Runtime.evaluate' && params?.returnByValue && String(params.expression).includes('__agyContextHud.ready')) {
+                return { result: { value: probeAlive } };
+              }
+              return {};
+            },
+            onEvent() { return () => {}; },
+            onClose() { return () => {}; },
+            close() { open = false; },
+            isOpen() { return open; },
+          };
+        },
+      });
+      healHost.start();
+      await healHost.pollOnce();
+      assert.equal(healConnects, 1);
+      await healHost.pollOnce();
+      assert.equal(healConnects, 1, 'alive target must not be re-injected');
+      probeAlive = false;
+      await healHost.pollOnce();
+      assert.equal(healConnects, 2, 'target failing liveness probe must be evicted and re-injected');
+      assert.equal(healHost.getStatus().attachedCount, 1);
+      await healHost.stop();
+      console.log('[verify] TASK-06 official split, live refresh, HUD cards & host self-heal OK');
     }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');
