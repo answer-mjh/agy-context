@@ -5,10 +5,11 @@ import {
   readDevToolsPort,
   resolveDevToolsPortFile,
 } from './cdp-client.mjs';
+import { PLUGIN_VERSION } from './env.mjs';
 
 export const HUD_BINDING_NAME = '__agyContextHudSend';
 
-function buildDefaultInjectedScript(version = '0.1.9') {
+function buildDefaultInjectedScript(version = PLUGIN_VERSION) {
   return `(() => {
     try {
       if (globalThis.__agyContextHud && typeof globalThis.__agyContextHud.dispose === 'function') {
@@ -16,7 +17,7 @@ function buildDefaultInjectedScript(version = '0.1.9') {
       }
     } catch {}
     globalThis.__agyContextHud = {
-      version: ${JSON.stringify(String(version || '0.1.9'))},
+      version: ${JSON.stringify(String(version || PLUGIN_VERSION))},
       ready: true,
       receive() {},
       updateConfig() {},
@@ -33,7 +34,6 @@ function extractHudConfig(prefs) {
     lang: p.lang === 'en' ? 'en' : 'zh',
     themeMode: typeof p.themeMode === 'string' ? p.themeMode : 'auto',
     showContext: p.nativeHudShowContext !== false,
-    showQuota: p.nativeHudShowQuota !== false,
     showSpeed: p.nativeHudShowSpeed !== false,
     showGit: p.nativeHudShowGit !== false,
   };
@@ -51,7 +51,7 @@ function configKey(cfg) {
 }
 
 export function createNativeHudHost({
-  version = '0.1.9',
+  version = PLUGIN_VERSION,
   getHudSnapshot,
   getPrefs,
   savePrefs: _savePrefs,
@@ -167,15 +167,9 @@ export function createNativeHudHost({
       reply = { requestId, ok: true, ts: Date.now() };
     } else if (msg.type === 'getConfig') {
       reply = { requestId, config: extractHudConfig(currentPrefs()) };
-    } else if (msg.type === 'openPanel') {
-      reply = {
-        requestId,
-        ok: true,
-        panelUri: 'sidecar://agy-context/panel/',
-      };
-    } else if (msg.type === 'requestSnapshot' || msg.type === 'refreshQuota') {
+    } else if (msg.type === 'requestSnapshot') {
       try {
-        const force = msg.type === 'refreshQuota' ? true : Boolean(msg.force);
+        const force = Boolean(msg.force);
         const snap = typeof getHudSnapshot === 'function'
           ? await getHudSnapshot({
               conversationId: typeof msg.conversationId === 'string' ? msg.conversationId : '',
@@ -287,7 +281,7 @@ export function createNativeHudHost({
     }
 
     const activeIds = new Set(targets.map((t) => String(t.id || t.webSocketDebuggerUrl)));
-    const probeExpression = `Boolean(globalThis.__agyContextHud && globalThis.__agyContextHud.ready && globalThis.__agyContextHud.version === ${JSON.stringify(String(version || '0.1.9'))})`;
+    const probeExpression = `Boolean(globalThis.__agyContextHud && globalThis.__agyContextHud.ready && globalThis.__agyContextHud.version === ${JSON.stringify(String(version || PLUGIN_VERSION))})`;
     for (const [id, entry] of [...attached.entries()]) {
       if (!activeIds.has(id) || !entry.client.isOpen?.()) {
         attached.delete(id);

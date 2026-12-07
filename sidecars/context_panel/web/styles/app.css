@@ -178,11 +178,6 @@ button, input, select {
   to { transform: rotate(360deg); }
 }
 
-.btn-ghost {
-  background: transparent;
-  border-color: transparent;
-}
-
 .btn-sm { padding: 3px 8px; font-size: 11px; }
 
 .input, .select {
@@ -273,24 +268,6 @@ body[data-view="aux"] .session-select { max-width: 170px; }
   color: var(--ink-muted);
 }
 
-.grid-2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.grid-3 {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.grid-kpi {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 10px;
-}
-
 .grid-timeline-browser {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -309,14 +286,7 @@ body[data-view="aux"] .session-select { max-width: 170px; }
 }
 
 @media (max-width: 900px) {
-  .grid-kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-timeline-browser { grid-template-columns: 1fr; }
-}
-
-@media (max-width: 680px) {
-  .grid-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .grid-2, .grid-3 { grid-template-columns: 1fr; }
 }
 
 /* ═══ KPI & Metric Tiles ═══ */
@@ -337,13 +307,6 @@ body[data-view="aux"] .session-select { max-width: 170px; }
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-}
-
-.kpi-value {
-  font-size: 18px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
 }
 
 .kpi-sub {
@@ -1135,8 +1098,6 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   flex-wrap: wrap;
 }
 
-.scroll-x { overflow-x: auto; }
-
 /* ═══ DSH Bento Design System ═══ */
 .dsh-ins-header {
   display: flex;
@@ -1774,17 +1735,6 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
 .dsh-stat-lbl {
   font-size: 11.5px;
   color: var(--ink-muted);
-}
-
-.dsh-ev-inline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  margin-top: 2px;
 }
 
 .dsh-meta-grid {
@@ -3388,14 +3338,6 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   opacity: 0.9;
 }
 
-.dsh-subagent-pill {
-  font-size: 10px;
-  padding: 1px 6px;
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
-  background: var(--accent-soft);
-}
-
 .session-card-subline {
   font-size: 10.5px;
   color: var(--ink-muted);
@@ -3411,7 +3353,6 @@ html, body {
   text-rendering: optimizeLegibility;
 }
 
-.kpi-value,
 .kpi-sub,
 .dsh-kpi-val,
 .dsh-kpi-sub,
@@ -3421,7 +3362,6 @@ html, body {
 .dsh-stat-num,
 .dsh-tile-sub,
 .dsh-ev-pill,
-.dsh-ev-inline,
 .dsh-ctx-big,
 .dsh-ctx-pct,
 .dsh-timing-ticks,
@@ -3628,8 +3568,7 @@ html, body {
   gap: 14px;
 }
 
-.card,
-.dsh-card {
+.card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -4130,8 +4069,7 @@ body[data-view="aux"] .main-content {
   gap: 10px;
 }
 
-body[data-view="aux"] .card,
-body[data-view="aux"] .dsh-card {
+body[data-view="aux"] .card {
   padding: 12px;
   gap: 10px;
 }
@@ -4168,8 +4106,7 @@ body[data-view="aux"] .legend-item {
   .main-content {
     padding: 10px 10px 24px;
   }
-  .card,
-  .dsh-card {
+  .card {
     padding: 12px;
   }
   .session-select {

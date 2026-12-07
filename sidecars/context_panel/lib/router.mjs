@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, resolve } from 'node:path';
-import { isPathInside, resolveBrainDir, SIDECAR_ROOT } from './env.mjs';
+import { isPathInside, PLUGIN_VERSION, resolveBrainDir, SIDECAR_ROOT } from './env.mjs';
 import { FleetStore } from './fleet.mjs';
 import { buildHudSnapshot } from './hud-snapshot.mjs';
 import { createNativeHudHost } from './native-hud-host.mjs';
@@ -64,7 +64,7 @@ function normalizeQuery(raw) {
   return out;
 }
 
-export function createRouter({ version = '0.1.9', pluginRoot, nativeHudOptions } = {}) {
+export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOptions } = {}) {
   const projectionStore = new ProjectionStore();
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);
@@ -91,26 +91,11 @@ export function createRouter({ version = '0.1.9', pluginRoot, nativeHudOptions }
     if (!template) {
       const htmlPath = join(WEB_ROOT, 'index.html');
       const rawHtml = readFileSync(htmlPath, 'utf8');
-      const cssParts = ['/styles/theme.css', '/styles/app.css'].map(rel =>
+      const cssFiles = STATIC_WEB_PATHS.filter(rel => rel.endsWith('.css'));
+      const cssParts = cssFiles.map(rel =>
         readFileSync(resolve(WEB_ROOT, `.${rel}`), 'utf8')
       );
-      const jsFiles = [
-        '/js/i18n.js',
-        '/js/host-bridge.js',
-        '/js/charts.js',
-        '/js/views/insights.js',
-        '/js/views/fleet.js',
-        '/js/views/stats.js',
-        '/js/views/models.js',
-        '/js/views/timeline.js',
-        '/js/views/calls.js',
-        '/js/views/browser.js',
-        '/js/views/events.js',
-        '/js/views/files.js',
-        '/js/views/commands.js',
-        '/js/views/settings.js',
-        '/js/main.js',
-      ];
+      const jsFiles = STATIC_WEB_PATHS.filter(rel => rel.endsWith('.js'));
       const jsParts = jsFiles.map(rel =>
         `/* ${rel} */\n` + readFileSync(resolve(WEB_ROOT, `.${rel}`), 'utf8').replace(/<\/script/gi, '<\\/script')
       );

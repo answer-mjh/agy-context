@@ -1,3 +1,5 @@
+import { PLUGIN_VERSION } from './env.mjs';
+
 function toSafeLiteral(value) {
   return JSON.stringify(value)
     .replace(/\u2028/g, '\\u2028')
@@ -5,12 +7,11 @@ function toSafeLiteral(value) {
     .replace(/<\//g, '<\\/');
 }
 
-export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
+export function buildNativeHudScript({ version = PLUGIN_VERSION, config = {} } = {}) {
   const initCfg = {
     lang: config?.lang === 'en' ? 'en' : 'zh',
     themeMode: typeof config?.themeMode === 'string' ? config.themeMode : 'auto',
     showContext: config?.showContext !== false,
-    showQuota: config?.showQuota !== false,
     showSpeed: config?.showSpeed !== false,
     showGit: config?.showGit !== false,
   };
@@ -22,13 +23,12 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     }
   } catch {}
 
-  const VERSION = ${toSafeLiteral(String(version || '0.1.9'))};
+  const VERSION = ${toSafeLiteral(String(version || PLUGIN_VERSION))};
   const ROOT_ATTR = 'data-agy-context-hud-root';
   const POLL_MS = 3000;
   const TTL_TICK_MS = 1000;
   const DEBOUNCE_MS = 200;
   const CLOSE_DELAY_MS = 160;
-  const WEEK_MS = 7 * 86400000;
 
   const I18N = {
     zh: {
@@ -97,16 +97,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       speedModelTime: '模型用时',
       speedToolTime: '工具用时',
       speedFirstToken: '首 Token 延迟',
-      quotaTitle: '账号额度',
-      quotaRefreshTitle: '刷新额度',
-      quota5h: '5h',
-      quota7d: '周',
-      quotaAhead: '超前',
-      quotaSpare: '充裕',
-      quotaOnTrack: '按当前节奏可撑至重置',
-      quotaViewAccount: '查看账号与额度',
-      quotaOpenPanelHint: '请在右侧插件栏打开 agy-context',
-      quotaCreditsUnit: 'AI Credits',
       gitTitle: '工作区与分支',
       gitBranch: '当前分支',
       gitWorkspace: '工作区',
@@ -178,16 +168,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       speedModelTime: 'Model Time',
       speedToolTime: 'Tool Time',
       speedFirstToken: 'First Token Latency',
-      quotaTitle: 'Account Quota',
-      quotaRefreshTitle: 'Refresh quota',
-      quota5h: '5h',
-      quota7d: '7d',
-      quotaAhead: 'Ahead',
-      quotaSpare: 'Spare',
-      quotaOnTrack: 'On track until reset',
-      quotaViewAccount: 'View Account & Quota',
-      quotaOpenPanelHint: 'Open agy-context in right sidebar',
-      quotaCreditsUnit: 'AI Credits',
       gitTitle: 'Workspace & Git Branch',
       gitBranch: 'Branch',
       gitWorkspace: 'Workspace',
@@ -224,7 +204,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     lang: 'zh',
     themeMode: 'auto',
     showContext: true,
-    showQuota: true,
     showSpeed: true,
     showGit: true,
   }, ${toSafeLiteral(initCfg)});
@@ -264,10 +243,7 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
   let hostOffline = false;
   let expandedCtxKey = '';
   let moreStatsOpen = false;
-  let quotaRefreshing = false;
   let closePopTimer = null;
-  let openPanelHintTimer = null;
-  let openPanelHintActive = false;
 
   const pendingRequests = new Map();
   let pollTimer = null;
@@ -318,24 +294,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     if (v < 0.01) return '$' + v.toFixed(4);
     if (v < 1) return '$' + v.toFixed(3);
     return '$' + v.toFixed(2);
-  }
-
-  function fmtResetLoc(ms) {
-    const totalSec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
-    const d = Math.floor(totalSec / 86400);
-    const h = Math.floor((totalSec % 86400) / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    if (isZh()) {
-      if (d > 0) return d + '天' + h + '小时后';
-      if (h > 0) return h + '小时' + m + '分后';
-      if (m > 0) return m + '分后';
-      return s + '秒后';
-    }
-    if (d > 0) return 'in ' + d + 'd ' + h + 'h';
-    if (h > 0) return 'in ' + h + 'h ' + m + 'm';
-    if (m > 0) return 'in ' + m + 'm';
-    return 'in ' + s + 's';
   }
 
   function fmtElapsedLoc(ms) {
@@ -683,10 +641,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     .hud-wrap.is-compact .hud-lbl {
       display: none;
     }
-    .hud-sep {
-      color: var(--hud-subtle);
-      font-weight: 400;
-    }
     .hud-badge {
       font-size: 9.5px;
       font-weight: 600;
@@ -798,7 +752,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     }
     .hud-popover.pop-w-context { width: 308px; }
     .hud-popover.pop-w-speed { width: 312px; }
-    .hud-popover.pop-w-quota { width: 304px; }
     .hud-popover.pop-w-git { width: 256px; }
 
     .pop-offline {
@@ -1081,134 +1034,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       font-size: 10.5px;
       color: var(--hud-muted);
     }
-    .pop-refresh-btn {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 22px;
-      height: 22px;
-      padding: 0;
-      border: 0;
-      border-radius: 6px;
-      background: transparent;
-      color: var(--hud-muted);
-      font-size: 13px;
-      cursor: pointer;
-      transition: background-color 120ms ease, color 120ms ease;
-    }
-    .pop-refresh-btn:hover {
-      background: var(--hud-row-hover);
-      color: var(--hud-ink);
-    }
-    .pop-refresh-btn.is-spinning {
-      animation: agyHudSpin 0.8s linear infinite;
-      color: var(--hud-accent);
-    }
-    @keyframes agyHudSpin {
-      from { transform: rotate(0deg); }
-      to { transform: rotate(360deg); }
-    }
-    .pop-pool-title {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--hud-ink);
-      margin-bottom: 5px;
-    }
-    .pop-q-row {
-      display: grid;
-      grid-template-columns: 28px minmax(0, 1fr) auto;
-      align-items: center;
-      gap: 6px;
-      font-size: 11.5px;
-      margin-top: 4px;
-    }
-    .pop-q-lbl {
-      color: var(--hud-ink);
-      font-weight: 500;
-    }
-    .pop-q-reset {
-      color: var(--hud-muted);
-      font-size: 11px;
-      text-align: right;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .pop-q-pct {
-      font-weight: 600;
-      color: var(--hud-ink);
-      text-align: right;
-    }
-    .pop-q-bar-wrap {
-      position: relative;
-      height: 6px;
-      border-radius: 999px;
-      background: var(--hud-track);
-      margin: 4px 0 6px 0;
-    }
-    .pop-q-bar-fill {
-      height: 100%;
-      border-radius: 999px;
-      transition: width 180ms ease;
-    }
-    .pop-q-tick {
-      position: absolute;
-      top: -2px;
-      bottom: -2px;
-      width: 2px;
-      border-radius: 1px;
-      background: var(--hud-tick);
-      transform: translateX(-1px);
-      pointer-events: none;
-    }
-    .pop-pace-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 11px;
-      color: var(--hud-muted);
-      margin: 2px 0;
-    }
-    .pop-pace-good {
-      color: var(--hud-good);
-      font-weight: 500;
-    }
-    .pop-pace-warn {
-      color: var(--hud-warn);
-      font-weight: 500;
-    }
-    .pop-account-meta {
-      font-size: 11px;
-      color: var(--hud-muted);
-      margin-bottom: 5px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .pop-footer-btn {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      width: 100%;
-      padding: 5px 6px;
-      margin: 0 -6px -4px -6px;
-      border: 0;
-      border-radius: 7px;
-      background: transparent;
-      color: var(--hud-ink);
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      box-sizing: content-box;
-      transition: background-color 120ms ease;
-    }
-    .pop-footer-btn:hover {
-      background: var(--hud-row-hover);
-    }
   \`;
 
   function cancelClosePopover() {
@@ -1224,49 +1049,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       closePopTimer = null;
       hidePopover();
     }, CLOSE_DELAY_MS);
-  }
-
-  function tryOpenAgyContextPanel() {
-    let clicked = false;
-    try {
-      const candidates = document.querySelectorAll('button, [role="tab"], [role="button"], a');
-      for (const el of candidates) {
-        if (!el || el.closest('[' + ROOT_ATTR + ']')) continue;
-        const label = [
-          el.getAttribute('aria-label') || '',
-          el.getAttribute('title') || '',
-          el.getAttribute('data-testid') || '',
-          el.textContent || '',
-        ].join(' ').toLowerCase();
-        if (label.includes('agy-context')) {
-          const rect = el.getBoundingClientRect();
-          if (rect && rect.width > 0 && rect.height > 0) {
-            el.click();
-            clicked = true;
-            break;
-          }
-        }
-      }
-    } catch {}
-
-    if (clicked) {
-      hidePopover();
-      return;
-    }
-
-    void callHost({ type: 'openPanel' }, 2000).catch(() => null);
-    openPanelHintActive = true;
-    if (openPanelHintTimer) clearTimeout(openPanelHintTimer);
-    if (activePillType === 'quota') {
-      refreshOpenPopoverInPlace();
-    }
-    openPanelHintTimer = setTimeout(() => {
-      openPanelHintTimer = null;
-      openPanelHintActive = false;
-      if (activePillType === 'quota') {
-        refreshOpenPopoverInPlace();
-      }
-    }, 1800);
   }
 
   function handlePopoverClick(ev) {
@@ -1286,28 +1068,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       ev.stopPropagation();
       moreStatsOpen = !moreStatsOpen;
       refreshOpenPopoverInPlace();
-      return;
-    }
-
-    const refreshBtn = ev.target.closest('[data-quota-refresh]');
-    if (refreshBtn) {
-      ev.stopPropagation();
-      if (quotaRefreshing) return;
-      quotaRefreshing = true;
-      refreshOpenPopoverInPlace();
-      void requestSnapshot(true).finally(() => {
-        quotaRefreshing = false;
-        if (!disposed && activePillType === 'quota') {
-          refreshOpenPopoverInPlace();
-        }
-      });
-      return;
-    }
-
-    const openBtn = ev.target.closest('[data-open-panel]');
-    if (openBtn) {
-      ev.stopPropagation();
-      tryOpenAgyContextPanel();
     }
   }
 
@@ -1527,12 +1287,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     return 'var(--hud-ring-neutral)';
   }
 
-  function quotaColorForRemaining(rem) {
-    if (rem <= 15) return 'var(--hud-danger)';
-    if (rem <= 35) return 'var(--hud-warn)';
-    return 'var(--hud-good)';
-  }
-
   function speedColorForTps(tps) {
     if (tps >= 50) return 'var(--hud-good)';
     if (tps >= 20) return 'var(--hud-ink)';
@@ -1585,56 +1339,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       + '<span class="hud-lbl">' + (val > 0 ? val.toFixed(1) + ' tok/s' : '-- tok/s') + modeTag + '</span>'
       + dotHtml
       + '</span>';
-  }
-
-  function pickQuotaPool(quota) {
-    const pools = Array.isArray(quota && quota.pools) ? quota.pools : [];
-    if (!pools.length) return null;
-    return pools.find((p) => p.pool === quota.activePool) || pools[0];
-  }
-
-  function renderQuotaItem(quota) {
-    const pool = pickQuotaPool(quota);
-    if (!pool) return '';
-    const w5 = pool.window5h;
-    const w7 = pool.window7d;
-    const rem5 = w5 && typeof w5.remainingPct === 'number' ? Math.max(0, Math.min(100, w5.remainingPct)) : null;
-    const rem7 = w7 && typeof w7.remainingPct === 'number' ? Math.max(0, Math.min(100, w7.remainingPct)) : null;
-    if (rem5 === null && rem7 === null) return '';
-
-    const rOut = 6.3;
-    const cOut = 2 * Math.PI * rOut;
-    const rIn = 3.7;
-    const cIn = 2 * Math.PI * rIn;
-
-    let svg = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">';
-    svg += '<circle cx="8" cy="8" r="' + rOut + '" fill="none" stroke="var(--hud-track)" stroke-width="1.6"/>';
-    if (rem5 !== null) {
-      svg += '<circle cx="8" cy="8" r="' + rOut + '" fill="none" stroke="' + quotaColorForRemaining(rem5)
-        + '" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="' + cOut.toFixed(2)
-        + '" stroke-dashoffset="' + (cOut * (1 - rem5 / 100)).toFixed(2) + '" transform="rotate(-90 8 8)"/>';
-    }
-    svg += '<circle cx="8" cy="8" r="' + rIn + '" fill="none" stroke="var(--hud-track)" stroke-width="1.5"/>';
-    if (rem7 !== null) {
-      svg += '<circle cx="8" cy="8" r="' + rIn + '" fill="none" stroke="' + quotaColorForRemaining(rem7)
-        + '" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="' + cIn.toFixed(2)
-        + '" stroke-dashoffset="' + (cIn * (1 - rem7 / 100)).toFixed(2) + '" transform="rotate(-90 8 8)"/>';
-    }
-    svg += '</svg>';
-
-    let lblHtml = '';
-    if (rem5 !== null && rem7 !== null) {
-      lblHtml = '<span style="color:' + quotaColorForRemaining(rem5) + '">' + Math.round(rem5) + '%</span>'
-        + '<span class="hud-sep">/</span>'
-        + '<span style="color:' + quotaColorForRemaining(rem7) + '">' + Math.round(rem7) + '%</span>';
-    } else if (rem5 !== null) {
-      lblHtml = '<span style="color:' + quotaColorForRemaining(rem5) + '">' + Math.round(rem5) + '%</span>';
-    } else {
-      lblHtml = '<span style="color:' + quotaColorForRemaining(rem7) + '">' + Math.round(rem7) + '%</span>';
-    }
-
-    return '<span class="hud-item" data-hud-pill="quota">'
-      + svg + '<span class="hud-lbl">' + lblHtml + '</span></span>';
   }
 
   function renderGitHtml(git) {
@@ -1927,124 +1631,11 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     return html;
   }
 
-  function renderQuotaPopover(quota) {
-    const now = Date.now();
-    const rawPools = Array.isArray(quota.pools) ? quota.pools.slice() : [];
-    rawPools.sort((a, b) => {
-      const aAct = a.pool === quota.activePool ? 0 : 1;
-      const bAct = b.pool === quota.activePool ? 0 : 1;
-      return aAct - bAct;
-    });
-
-    let html = '<div class="pop-head">'
-      + '<span class="pop-title">' + esc(tr('quotaTitle')) + '</span>'
-      + '<button type="button" class="pop-refresh-btn' + (quotaRefreshing ? ' is-spinning' : '')
-      + '" data-quota-refresh="1" title="' + esc(tr('quotaRefreshTitle')) + '" aria-label="' + esc(tr('quotaRefreshTitle')) + '">&#8635;</button>'
-      + '</div>';
-
-    rawPools.forEach((p, idx) => {
-      if (idx > 0) html += '<div class="pop-div"></div>';
-      const dotColor = p.pool === 'premium' ? '#a855f7' : '#2563eb';
-      html += '<div class="pop-pool-title"><span class="pop-dot" style="background:' + dotColor + ';"></span>'
-        + '<span>' + esc(p.label || p.pool) + '</span></div>';
-
-      const w5 = p.window5h;
-      if (w5 && typeof w5.remainingPct === 'number') {
-        const rem5 = Math.max(0, Math.min(100, w5.remainingPct));
-        const resetMs5 = typeof w5.resetAt === 'number' && w5.resetAt > now ? (w5.resetAt - now) : (Number(w5.timeToResetMs) || 0);
-        const resetAtAttr = typeof w5.resetAt === 'number' && w5.resetAt > 0 ? ' data-pop-reset="1" data-reset-at="' + w5.resetAt + '"' : '';
-        html += '<div class="pop-q-row">'
-          + '<span class="pop-q-lbl">' + esc(tr('quota5h')) + '</span>'
-          + '<span class="pop-q-reset"' + resetAtAttr + '>' + (resetMs5 > 0 ? esc(fmtResetLoc(resetMs5)) : '') + '</span>'
-          + '<span class="pop-q-pct">' + Math.round(rem5) + '%</span>'
-          + '</div>'
-          + '<div class="pop-q-bar-wrap">'
-          + '<div class="pop-q-bar-fill" style="width:' + rem5.toFixed(1) + '%;background:' + quotaColorForRemaining(rem5) + ';"></div>'
-          + '</div>';
-      }
-
-      const w7 = p.window7d;
-      if (w7 && typeof w7.remainingPct === 'number') {
-        const rem7 = Math.max(0, Math.min(100, w7.remainingPct));
-        const resetMs7 = typeof w7.resetAt === 'number' && w7.resetAt > now ? (w7.resetAt - now) : (Number(w7.timeToResetMs) || 0);
-        const resetAtAttr7 = typeof w7.resetAt === 'number' && w7.resetAt > 0 ? ' data-pop-reset="1" data-reset-at="' + w7.resetAt + '"' : '';
-        let tickHtml = '';
-        let paceHtml = '';
-
-        if (resetMs7 > 0) {
-          const elapsedMs = Math.max(0, Math.min(WEEK_MS, WEEK_MS - resetMs7));
-          const expectedRemPct = Math.max(0, Math.min(100, (1 - elapsedMs / WEEK_MS) * 100));
-          tickHtml = '<div class="pop-q-tick" style="left:' + expectedRemPct.toFixed(1) + '%;"></div>';
-
-          const dayNum = Math.min(7, Math.max(1, Math.floor(elapsedMs / 86400000) + 1));
-          const usedPct = Math.max(0, 100 - rem7);
-          const elapsedPct = (elapsedMs / WEEK_MS) * 100;
-          const paceDiff = Math.round(usedPct - elapsedPct);
-          const dayText = isZh() ? ('第 ' + dayNum + ' / 7 天') : ('Day ' + dayNum + ' / 7');
-          const paceStatusHtml = paceDiff > 0
-            ? '<span class="pop-pace-warn">' + esc(tr('quotaAhead') + ' ' + paceDiff + '%') + '</span>'
-            : '<span class="pop-pace-good">' + esc(tr('quotaSpare') + ' ' + Math.abs(paceDiff) + '%') + '</span>';
-
-          const remDays = Math.max(0.1, resetMs7 / 86400000);
-          const dailyBudget = Math.round(rem7 / remDays);
-          const budgetText = isZh() ? ('后续日均 ' + dailyBudget + '%/天') : ('Budget ' + dailyBudget + '%/day');
-
-          let runwayText = tr('quotaOnTrack');
-          if (w7.runway && typeof w7.runway.estExhaustMs === 'number' && w7.runway.estExhaustMs > 0) {
-            const estDays = w7.runway.estExhaustMs / 86400000;
-            runwayText = isZh() ? ('预计可撑 ' + estDays.toFixed(1) + ' 天') : ('Est. ' + estDays.toFixed(1) + 'd left');
-          } else if (usedPct > 0 && elapsedMs > 3600000) {
-            const avgDaily = usedPct / (elapsedMs / 86400000);
-            if (avgDaily > 0) {
-              const estDays = rem7 / avgDaily;
-              runwayText = isZh() ? ('预计可撑 ' + estDays.toFixed(1) + ' 天') : ('Est. ' + estDays.toFixed(1) + 'd left');
-            }
-          }
-
-          paceHtml = '<div class="pop-pace-row"><span>' + esc(dayText) + '</span>' + paceStatusHtml + '</div>'
-            + '<div class="pop-pace-row"><span>' + esc(budgetText) + '</span><span>' + esc(runwayText) + '</span></div>';
-        }
-
-        html += '<div class="pop-q-row">'
-          + '<span class="pop-q-lbl">' + esc(tr('quota7d')) + '</span>'
-          + '<span class="pop-q-reset"' + resetAtAttr7 + '>' + (resetMs7 > 0 ? esc(fmtResetLoc(resetMs7)) : '') + '</span>'
-          + '<span class="pop-q-pct">' + Math.round(rem7) + '%</span>'
-          + '</div>'
-          + '<div class="pop-q-bar-wrap">'
-          + '<div class="pop-q-bar-fill" style="width:' + rem7.toFixed(1) + '%;background:' + quotaColorForRemaining(rem7) + ';"></div>'
-          + tickHtml
-          + '</div>'
-          + paceHtml;
-      }
-    });
-
-    // Footer: account plan / credits summary + sidebar open entry
-    html += '<div class="pop-div"></div>';
-    const acc = quota.account;
-    if (acc && (acc.planName || acc.totalCredits != null)) {
-      const metaParts = [];
-      if (acc.planName) metaParts.push(String(acc.planName));
-      if (acc.totalCredits != null) metaParts.push(fmtInt(acc.totalCredits) + ' ' + tr('quotaCreditsUnit'));
-      if (metaParts.length > 0) {
-        html += '<div class="pop-account-meta">' + esc(metaParts.join(' · ')) + '</div>';
-      }
-    }
-    const btnLabel = openPanelHintActive ? tr('quotaOpenPanelHint') : tr('quotaViewAccount');
-    html += '<button type="button" class="pop-footer-btn" data-open-panel="1">'
-      + '<span>' + esc(btnLabel) + '</span>'
-      + '<span class="pop-chev">&gt;</span>'
-      + '</button>';
-
-    return html;
-  }
-
   function renderPopoverHtml(type) {
     if (!snapshot) return '';
     let body = '';
     if (type === 'context' && snapshot.context) {
       body = renderContextPopover(snapshot.context);
-    } else if (type === 'quota' && snapshot.quota && Array.isArray(snapshot.quota.pools)) {
-      body = renderQuotaPopover(snapshot.quota);
     } else if (type === 'speed' && snapshot.speed) {
       body = renderSpeedPopover(snapshot.speed);
     } else if (type === 'git' && snapshot.git) {
@@ -2131,15 +1722,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       if (ttlNode) {
         ttlNode.textContent = ttl.idleSec + 's · ' + ttl.label;
       }
-    } else if (activePillType === 'quota') {
-      const now = Date.now();
-      const resetNodes = popoverEl.querySelectorAll('[data-pop-reset]');
-      resetNodes.forEach((node) => {
-        const resetAt = Number(node.getAttribute('data-reset-at')) || 0;
-        if (resetAt > now) {
-          node.textContent = fmtResetLoc(resetAt - now);
-        }
-      });
     }
   }
 
@@ -2182,7 +1764,7 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
 
     const prevOpenType = (popoverEl && popoverEl.classList.contains('is-open')) ? activePillType : '';
 
-    // Order right next to model selector: Context Ring -> Speed Gauge -> Dual-Ring Quota
+    // Order right next to model selector: Context Ring -> Speed Gauge
     const parts = [];
     if (snapshot) {
       if (cfg.showContext && snapshot.hasSession && snapshot.context) {
@@ -2190,10 +1772,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
       }
       if (cfg.showSpeed && snapshot.hasSession && snapshot.speed) {
         parts.push(renderSpeedItem(snapshot.speed));
-      }
-      if (cfg.showQuota && snapshot.quota && snapshot.quota.available && Array.isArray(snapshot.quota.pools) && snapshot.quota.pools.length > 0) {
-        const qHtml = renderQuotaItem(snapshot.quota);
-        if (qHtml) parts.push(qHtml);
       }
     }
 
@@ -2342,7 +1920,6 @@ export function buildNativeHudScript({ version = '0.1.9', config = {} } = {}) {
     if (ttlTimer) { clearInterval(ttlTimer); ttlTimer = null; }
     if (observerDebounce) { clearTimeout(observerDebounce); observerDebounce = null; }
     if (closePopTimer) { clearTimeout(closePopTimer); closePopTimer = null; }
-    if (openPanelHintTimer) { clearTimeout(openPanelHintTimer); openPanelHintTimer = null; }
     if (observer) {
       try { observer.disconnect(); } catch {}
       observer = null;

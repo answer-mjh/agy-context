@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { deflateRawSync } from 'node:zlib';
+import { PLUGIN_VERSION } from '../sidecars/context_panel/lib/env.mjs';
 import { clearLsCache, getGeneratorMetadata, getUserQuotaSummary, getUserStatus } from '../sidecars/context_panel/lib/ls-rpc.mjs';
 import { ProjectionStore } from '../sidecars/context_panel/lib/projection.mjs';
 import { createRouter, startStandaloneServer } from '../sidecars/context_panel/lib/router.mjs';
@@ -1545,17 +1546,19 @@ async function run() {
       console.log('[verify] TASK-04 git-branch OK');
     }
 
-    // 9. TASK-04: prefs nativeHud* validation & POST/GET persistence
+    // 9. TASK-04/07: PLUGIN_VERSION & prefs nativeHud* validation & POST/GET persistence
     {
+      const manifest = JSON.parse(readFileSync(new URL('../plugin.json', import.meta.url), 'utf8'));
+      assert.equal(PLUGIN_VERSION, manifest.version, 'PLUGIN_VERSION must match plugin.json version');
       assert.equal(DEFAULT_PREFS.nativeHudEnabled, false);
       assert.equal(DEFAULT_PREFS.nativeHudShowContext, true);
-      assert.equal(DEFAULT_PREFS.nativeHudShowQuota, true);
+      assert.equal('nativeHudShowQuota' in DEFAULT_PREFS, false, 'DEFAULT_PREFS must not contain nativeHudShowQuota');
       assert.equal(DEFAULT_PREFS.nativeHudShowSpeed, true);
       assert.equal(DEFAULT_PREFS.nativeHudShowGit, true);
-      const bad = sanitizePrefs({ nativeHudEnabled: 'yes', nativeHudShowContext: 0, nativeHudShowQuota: 'false', nativeHudShowSpeed: null, nativeHudShowGit: 'no' });
+      const bad = sanitizePrefs({ nativeHudEnabled: 'yes', nativeHudShowContext: 0, nativeHudShowQuota: false, nativeHudShowSpeed: null, nativeHudShowGit: 'no' });
       assert.equal(bad.nativeHudEnabled, false);
       assert.equal(bad.nativeHudShowContext, true);
-      assert.equal(bad.nativeHudShowQuota, true);
+      assert.equal('nativeHudShowQuota' in bad, false, 'legacy nativeHudShowQuota must be silently ignored');
       assert.equal(bad.nativeHudShowSpeed, true);
       assert.equal(bad.nativeHudShowGit, true);
 
@@ -1640,11 +1643,13 @@ async function run() {
         assert.equal(emptyBody.hasSession, false);
         assert.equal(emptyBody.reason, 'missing_conversation_id');
         assert.equal(emptyBody.context, null);
+        assert.equal(emptyBody.quota, undefined, 'empty /api/hud snapshot must not contain quota');
 
         const fullBody = await (await fetch(`${hudServer.url}/api/hud?id=${encodeURIComponent(convId)}`)).json();
         assert.equal(fullBody.hasSession, true);
         assert.equal(fullBody.conversationId, convId);
         assert.ok(fullBody.context && fullBody.context.compactionLimit > 0);
+        assert.equal(fullBody.quota, undefined, 'full /api/hud snapshot must not contain quota');
         assert.ok(fullBody.speed && typeof fullBody.speed.avgDecodeTps === 'number');
         assert.equal(fullBody.git.available, true);
         assert.equal(fullBody.git.branch, 'hud/demo');
@@ -1653,34 +1658,20 @@ async function run() {
         const unchangedBody = await (await fetch(`${hudServer.url}/api/hud?id=${encodeURIComponent(convId)}&rev=${encodeURIComponent(fullBody.rev)}`)).json();
         assert.deepEqual(unchangedBody, { unchanged: true, rev: fullBody.rev });
 
-        // Direct buildHudSnapshot with live-like quota + runway ticks must preserve stable rev across 25ms
-        const liveTracker = new QuotaRunwayTracker();
-        const reset5hIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
-        const reset7dIso = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
-        const mockLiveQuota = async () => ({
-          groups: [{
-            pool: 'gemini',
-            displayName: 'Gemini',
-            fiveHour: { remainingFraction: 0.82, resetTime: reset5hIso },
-            weekly: { remainingFraction: 0.65, resetTime: reset7dIso },
-          }],
-        });
-        const mockProjStore = { runwayTracker: liveTracker, listSessionsFast: async () => [] };
+        // Direct buildHudSnapshot without quota must omit quota and preserve stable rev across 25ms
+        const mockProjStore = { listSessionsFast: async () => [] };
         const snap1 = await buildHudSnapshot({
           conversationId: '',
           projectionStore: mockProjStore,
-          getQuotaSummary: mockLiveQuota,
-          getStatus: async () => null,
         });
         await new Promise(r => setTimeout(r, 25));
         const snap2 = await buildHudSnapshot({
           conversationId: '',
           projectionStore: mockProjStore,
-          getQuotaSummary: mockLiveQuota,
-          getStatus: async () => null,
         });
-        assert.ok(snap1.quota.pools[0]?.window5h?.runway, 'runway must be present in online quota snapshot');
-        assert.equal(snap2.rev, snap1.rev, 'runway spanMs/timeToResetMs ticks must not bust rev');
+        assert.equal(snap1.quota, undefined, 'direct buildHudSnapshot must not include quota');
+        assert.equal(snap2.quota, undefined, 'direct buildHudSnapshot must not include quota');
+        assert.equal(snap2.rev, snap1.rev, 'buildHudSnapshot rev must stay stable across 25ms');
       } finally {
         if (hudServer) await hudServer.close();
         if (prevAgyDir === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
@@ -1720,7 +1711,7 @@ async function run() {
 
     // 12. TASK-04: native-hud-host lifecycle with mock CDP
     {
-      let mockPrefs = { lang: 'zh', themeMode: 'dark', nativeHudEnabled: false, nativeHudShowContext: true, nativeHudShowQuota: true, nativeHudShowSpeed: true, nativeHudShowGit: true };
+      let mockPrefs = { lang: 'zh', themeMode: 'dark', nativeHudEnabled: false, nativeHudShowContext: true, nativeHudShowSpeed: true, nativeHudShowGit: true };
       let mockPort = null;
       let discoverCalls = 0;
       let connectCalls = 0;
@@ -1735,7 +1726,7 @@ async function run() {
         close() { mockOpen = false; closeCalled = true; },
         isOpen() { return mockOpen; },
       };
-      const fakeSnap = { conversationId: 'conv-1', hasSession: true, context: { usedTokens: 1200, compactionLimit: 200000, usagePct: 0.6 }, quota: { available: false, pools: [], activePool: 'gemini' }, speed: { avgDecodeTps: 42 }, git: { available: true, branch: 'main', detached: false, workspaceName: 'demo' }, rev: '0123456789abcdef', updatedAt: Date.now() };
+      const fakeSnap = { conversationId: 'conv-1', hasSession: true, context: { usedTokens: 1200, compactionLimit: 200000, usagePct: 0.6 }, speed: { avgDecodeTps: 42 }, git: { available: true, branch: 'main', detached: false, workspaceName: 'demo' }, rev: '0123456789abcdef', updatedAt: Date.now() };
       const host = createNativeHudHost({
         version: '0.1.8',
         portFile: 'mock-port-file',
@@ -1798,7 +1789,6 @@ async function run() {
           lang: 'zh',
           themeMode: 'auto',
           showContext: true,
-          showQuota: true,
           showSpeed: true,
           showGit: true,
         },
@@ -1874,8 +1864,17 @@ async function run() {
       const extractHudKeys = (part) => [...part.matchAll(/^\s+(hud[A-Za-z0-9_]+)\s*:/gm)].map(m => m[1]).sort();
       const zhHudKeys = extractHudKeys(zhPart);
       const enHudKeys = extractHudKeys(enPart);
+      assert.equal(zhHudKeys.includes('hudShowQuota'), false, 'hudShowQuota must be removed from i18n.js');
       assert.ok(zhHudKeys.length >= 15, 'expected full set of hud* i18n keys');
       assert.deepEqual(zhHudKeys, enHudKeys, 'zh and en hud* i18n keys must match 1-to-1');
+      const extractAllKeys = (part) => [...part.matchAll(/^      ([A-Za-z0-9_]+)\s*:/gm)].map(m => m[1]);
+      const zhAllKeys = extractAllKeys(zhPart);
+      const enAllKeys = extractAllKeys(enPart);
+      assert.equal(new Set(zhAllKeys).size, zhAllKeys.length, 'i18n.js zh must have no duplicate keys');
+      assert.equal(new Set(enAllKeys).size, enAllKeys.length, 'i18n.js en must have no duplicate keys');
+      assert.equal(zhAllKeys.filter(k => k === 'catToolDefs').length, 1, 'zh catToolDefs must appear once');
+      assert.equal(enAllKeys.filter(k => k === 'catToolDefs').length, 1, 'en catToolDefs must appear once');
+      assert.deepEqual([...zhAllKeys].sort(), [...enAllKeys].sort(), 'i18n.js zh and en full key sets must match 1-to-1');
       for (const k of zhHudKeys) {
         i18nMod.setLang('zh');
         const zhVal = i18nMod.t(k);
@@ -2120,14 +2119,13 @@ async function run() {
         conversationId: 'conv-snap-6',
         projectionStore: { listSessionsFast: async () => [] },
         detailStore: { getOverview: async () => mockOverview },
-        getQuotaSummary: async () => null,
-        getStatus: async () => null,
         readMetaMap: async () => new Map([['conv-snap-6', { title: 'Fallback Title', workspacePath: '/mock/ws', workspaceName: 'mock-ws', status: '' }]]),
         resolveBranch: (wsPath) => ({ available: Boolean(wsPath), branch: 'feat/task-06', detached: false }),
       };
       const hudSnapA = await buildHudSnapshot(snapOpts);
       await new Promise((r) => setTimeout(r, 25));
       const hudSnapB = await buildHudSnapshot(snapOpts);
+      assert.equal(hudSnapA.quota, undefined, 'TASK-07 buildHudSnapshot must not include quota');
       assert.equal(hudSnapA.rev, hudSnapB.rev, 'buildHudSnapshot rev must stay stable across 25ms');
       assert.equal(hudSnapA.context.remainingTokens, 786400 - 484300);
       assert.equal(hudSnapA.context.breakdown.source, 'official');
@@ -2148,8 +2146,10 @@ async function run() {
       // 14d. native-hud-script syntax, zh/en I18N symmetry & interactive markers
       const hudSrc6 = buildNativeHudScript({ version: '0.1.8', config: { lang: 'zh', themeMode: 'auto' } });
       assert.doesNotThrow(() => new vm.Script(hudSrc6), 'TASK-06 native-hud-script must parse cleanly');
-      assert.ok(hudSrc6.includes('data-quota-refresh'), 'quota card must include refresh button');
-      assert.ok(hudSrc6.includes('data-open-panel'), 'quota card must include open-panel footer entry');
+      assert.equal(hudSrc6.includes('data-hud-pill="quota"'), false, 'HUD must not render quota pill');
+      assert.equal(hudSrc6.includes('renderQuotaPopover'), false, 'HUD must not include renderQuotaPopover');
+      assert.equal(hudSrc6.includes('data-quota-refresh'), false, 'HUD must not include data-quota-refresh');
+      assert.equal(hudSrc6.includes('data-open-panel'), false, 'HUD must not include data-open-panel');
       assert.ok(hudSrc6.includes('is-stale'), 'HUD must include offline stale state class');
       assert.ok(hudSrc6.includes('pop-chart-svg'), 'speed card must include SVG throughput & cache chart');
       assert.ok(hudSrc6.includes('data-ctx-toggle'), 'context card must support expandable breakdown rows');

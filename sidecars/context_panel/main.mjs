@@ -10,9 +10,7 @@
  *   2. Standalone loopback HTTP mode (`--standalone-port <port>`) for local debugging & testing
  */
 
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { PLUGIN_ROOT } from './lib/env.mjs';
+import { PLUGIN_ROOT, readPluginVersion } from './lib/env.mjs';
 import { createRouter, startStandaloneServer, STATIC_WEB_PATHS } from './lib/router.mjs';
 
 // Suppress noisy experimental warnings (e.g. node:sqlite) cleanly.
@@ -27,21 +25,6 @@ process.emitWarning = (warning, ...args) => {
   }
   return originalEmitWarning(warning, ...args);
 };
-
-function readPluginVersion() {
-  const manifestPath = resolve(PLUGIN_ROOT, 'plugin.json');
-  if (existsSync(manifestPath)) {
-    try {
-      const raw = JSON.parse(readFileSync(manifestPath, 'utf8'));
-      if (typeof raw.version === 'string' && raw.version.trim()) {
-        return raw.version.trim();
-      }
-    } catch {
-      // ignore
-    }
-  }
-  return '0.1.9';
-}
 
 function parseCliArgs(argv) {
   let standalonePort = null;
@@ -140,7 +123,7 @@ async function startSidecarMode(router) {
 }
 
 async function main() {
-  const version = readPluginVersion();
+  const version = readPluginVersion(PLUGIN_ROOT);
   const router = createRouter({ version });
   const { standalonePort, printUrl } = parseCliArgs(process.argv.slice(2));
 

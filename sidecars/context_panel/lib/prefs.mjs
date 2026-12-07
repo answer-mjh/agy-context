@@ -21,7 +21,6 @@ export const DEFAULT_PREFS = Object.freeze({
   lastUpdateCheck: null,
   nativeHudEnabled: false,
   nativeHudShowContext: true,
-  nativeHudShowQuota: true,
   nativeHudShowSpeed: true,
   nativeHudShowGit: true,
 });
@@ -100,7 +99,6 @@ export function sanitizePrefs(raw) {
   next.lastUpdateCheck = sanitizeLastUpdateCheck(raw.lastUpdateCheck);
   if (raw.nativeHudEnabled === true) next.nativeHudEnabled = true;
   if (raw.nativeHudShowContext === false) next.nativeHudShowContext = false;
-  if (raw.nativeHudShowQuota === false) next.nativeHudShowQuota = false;
   if (raw.nativeHudShowSpeed === false) next.nativeHudShowSpeed = false;
   if (raw.nativeHudShowGit === false) next.nativeHudShowGit = false;
   return next;

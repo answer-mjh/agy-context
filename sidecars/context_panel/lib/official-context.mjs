@@ -118,24 +118,6 @@ function isMediaGroup(type) {
     || type === 'TOKEN_TYPE_ATTACHMENTS';
 }
 
-function classifyGroup(type, name) {
-  const normalized = normalizeType(type);
-  if (isChatGroup(normalized)) return 'chat';
-  if (isToolDefinitionGroup(normalized)) return 'tools';
-  if (isSkillsGroup(normalized)) return 'skills';
-  if (isInjectedGroup(normalized)) return 'injected';
-  if (isSystemGroup(normalized)) return 'systemBase';
-  if (isMediaGroup(normalized)) return 'media';
-
-  const title = String(name || '').toLowerCase();
-  if (title.includes('chat message')) return 'chat';
-  if (title.includes('mcp') || title.includes('tool')) return 'tools';
-  if (title.includes('skill')) return 'skills';
-  if (title.includes('plugin') || title.includes('subagent') || title.includes('rule')) return 'injected';
-  if (title.includes('system prompt')) return 'systemBase';
-  return 'other';
-}
-
 function parseChatChild(child) {
   const rawName = String(child?.name || '');
   const match = rawName.match(/^(\d+)\s*:\s*(.+)$/);
@@ -888,68 +870,3 @@ export function officialCompositionWithSplit(official, ratios) {
   });
 }
 
-/**
- * Rebuild the session-cumulative category buckets from the official fixed
- * sections plus each request's measured prompt size.
- */
-export function officialCumulativeBuckets(plannerSteps, official, ratios) {
-  const buckets = emptyBuckets();
-  if (!official) return buckets;
-
-  const fixedTotal = official.fixed.systemPrompt
-    + official.fixed.tools
-    + official.fixed.mcpTools
-    + official.fixed.skills
-    + official.fixed.plugins
-    + official.fixed.subagents
-    + official.fixed.rules
-    + official.fixed.media
-    + official.fixed.other;
-  const chatTotal = official.chat.total || (
-    official.chat.user
-    + official.chat.assistant
-    + official.chat.toolResults
-    + official.chat.injected
-    + official.chat.media
-    + official.chat.other
-  );
-  const chatRatios = chatTotal > 0
-    ? {
-        user: official.chat.user / chatTotal,
-        assistant: official.chat.assistant / chatTotal,
-        toolResults: official.chat.toolResults / chatTotal,
-        injected: official.chat.injected / chatTotal,
-        media: official.chat.media / chatTotal,
-        other: official.chat.other / chatTotal,
-      }
-    : { user: 0, assistant: 0, toolResults: 1, injected: 0, media: 0, other: 0 };
-
-  const steps = Array.isArray(plannerSteps) ? plannerSteps : [];
-  if (steps.length === 0) {
-    return { ...official.buckets };
-  }
-
-  for (const step of steps) {
-    const prompt = Math.max(0, Number(step?.totalPromptTokens) || 0);
-    const fixedPart = Math.min(fixedTotal, prompt);
-    const fixedScale = fixedTotal > 0 ? fixedPart / fixedTotal : 0;
-    buckets.systemBase += official.fixed.systemPrompt * fixedScale;
-    buckets.toolDefs += (official.fixed.tools + official.fixed.mcpTools) * fixedScale;
-    buckets.skills += official.fixed.skills * fixedScale;
-    buckets.injected += (official.fixed.plugins + official.fixed.subagents + official.fixed.rules) * fixedScale;
-    buckets.media += official.fixed.media * fixedScale;
-    buckets.other += official.fixed.other * fixedScale;
-
-    const chatPart = Math.max(0, prompt - fixedPart);
-    if (chatPart > 0) {
-      buckets.user += chatPart * chatRatios.user;
-      buckets.tools += chatPart * chatRatios.toolResults;
-      buckets.injected += chatPart * chatRatios.injected;
-      buckets.media += chatPart * chatRatios.media;
-      buckets.other += chatPart * chatRatios.other;
-      buckets.assistant += chatPart * chatRatios.assistant;
-    }
-  }
-
-  return buckets;
-}

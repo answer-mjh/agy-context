@@ -206,10 +206,6 @@
             <span>${escHtml(t('hudShowContext'))}</span>
           </label>
           <label class="hud-sub-item">
-            <input type="checkbox" id="settings-hud-show-quota" data-hud-item="nativeHudShowQuota" ${p.nativeHudShowQuota !== false ? 'checked' : ''}>
-            <span>${escHtml(t('hudShowQuota'))}</span>
-          </label>
-          <label class="hud-sub-item">
             <input type="checkbox" id="settings-hud-show-speed" data-hud-item="nativeHudShowSpeed" ${p.nativeHudShowSpeed !== false ? 'checked' : ''}>
             <span>${escHtml(t('hudShowSpeed'))}</span>
           </label>

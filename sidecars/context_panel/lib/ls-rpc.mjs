@@ -67,19 +67,6 @@ export function getLsConnection() {
   };
 }
 
-export function getLsStatus() {
-  const ls = getLsConnection();
-  if (!ls) {
-    return { ok: false, reason: 'ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN not available' };
-  }
-  return {
-    ok: true,
-    hostname: ls.hostname,
-    port: ls.port,
-    useTls: ls.useTls,
-  };
-}
-
 export function clearLsCache() {
   responseCache.clear();
   inFlightMetadata.clear();

@@ -147,7 +147,7 @@ flowchart LR
 | `GET` | `/api/update/status` | 无 | 当前版本与最近一次检查快照 | `Cache-Control: no-store` |
 | `POST` | `/api/update/check` | JSON body `{ force?: boolean }`（上限 64KB） | 触发 GitHub Release 检查（非 `force` 时受 6h 节流并去重） | `Cache-Control: no-store` |
 | `POST` | `/api/update/apply` | 无（body 上限 64KB） | 下载 zip 与校验和并执行原子替换更新 | `Cache-Control: no-store` |
-| `GET` | `/api/hud` | `id`、`rev`、`force` | 轻量 Native HUD 快照（`context`/`quota`/`speed`/`git`/`rev`），无 `id` 不回退 `sessions[0]` | `rev` 命中且非 `force` 返回 `{ unchanged: true, rev }` |
+| `GET` | `/api/hud` | `id`、`rev`、`force` | 轻量 Native HUD 快照（`context`/`speed`/`git`/`rev`），无 `id` 不回退 `sessions[0]` | `rev` 命中且非 `force` 返回 `{ unchanged: true, rev }` |
 | `GET` | `/api/native-hud/status` | 无 | Native HUD 当前连接状态、已挂载窗口列表与只读参考启动命令 | `Cache-Control: no-store` |
 | `POST` | `/api/native-hud/reconnect` | 无 | 在已启动且启用状态下触发重新探测与挂载，返回最新诊断状态 | `Cache-Control: no-store` |
 
@@ -202,13 +202,13 @@ flowchart LR
 - `fleetTab`（`show` \| `hide`）、`filesSort`（`ops` \| `changes` \| `name`）、`toolsSort`（`count` \| `tokens` \| `name`）
 - `quotaWindow`（`tightest` \| `5h` \| `7d`）、`quotaDirection`（`remaining` \| `used`）、`billingDay`（`0..31`）
 - `autoCheckUpdates`（布尔）、`updateProxy`（仅允许 `http://` / `https://`）、`lastUpdateCheck`（检查结果快照）
-- `nativeHudEnabled`（布尔，默认 `false`）、`nativeHudShowContext`、`nativeHudShowQuota`、`nativeHudShowSpeed`、`nativeHudShowGit`（布尔，均默认 `true`）
+- `nativeHudEnabled`（布尔，默认 `false`）、`nativeHudShowContext`、`nativeHudShowSpeed`、`nativeHudShowGit`（布尔，均默认 `true`）
 
 ### 可选 Native HUD（CDP + Shadow DOM）
 
 1. **默认关闭、零侵入**：`prefs.nativeHudEnabled` 默认 `false`；关闭状态下不扫描 `DevToolsActivePort`、不发起 HTTP/WebSocket 连接、不注入任何脚本，且绝不自动修改系统快捷方式或重启客户端。
 2. **零 CSP 拦截通信**：后端（`lib/cdp-client.mjs` + `lib/native-hud-host.mjs`）通过 Node 24 原生 `fetch`/`WebSocket` 连接本机回环 CDP，经 `Runtime.addBinding` + `Runtime.bindingCalled` 接收页面消息并通过 `Runtime.evaluate` 回推快照；前端微件（`lib/native-hud-script.mjs`）完全封装于 Shadow DOM，关闭开关或退出时调用 `dispose()` 彻底清理 DOM、定时器与事件监听。
-3. **行内挂载、交互卡片与实时自愈**：主路径将三个行内指标直接挂载于 `[data-testid="model-selector-trigger"]` 右侧，工作区/Git 只读条挂载于输入框上方，独立 `position: fixed` Shadow 弹层承载三张交互式悬浮卡片（上下文 9 项拆分与缓存复用条、会话统计与近 14 次 SVG 双曲线图、账号额度刷新与周节奏刻度）。后端通过 `SessionDetailStore` 2.5s 内存官方元数据指纹刷新、CDP 周期探活自愈与精确窗口过滤（仅排除 `title === 'agy-context'` 与自身 Sidecar 端口）保障持续实时同步。
+3. **行内挂载、交互卡片与实时自愈**：主路径将两个行内指标直接挂载于 `[data-testid="model-selector-trigger"]` 右侧（上下文环 + 速度表与 5m TTL 点），工作区/Git 只读条挂载于输入框上方，独立 `position: fixed` Shadow 弹层承载两张交互式悬浮详卡（上下文窗口 9 项拆分与缓存复用条 / 会话统计与近 14 次 SVG 双曲线图）及 Git 信息卡。后端通过 `SessionDetailStore` 2.5s 内存官方元数据指纹刷新、CDP 周期探活自愈与精确窗口过滤（仅排除 `title === 'agy-context'` 与自身 Sidecar 端口）保障持续实时同步。
 
 ### 自动更新（`lib/updater.mjs`）
 

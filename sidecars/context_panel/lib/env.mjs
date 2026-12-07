@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,23 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 export const SIDECAR_ROOT = resolve(__dirname, '..');
 export const PLUGIN_ROOT = resolve(SIDECAR_ROOT, '..', '..');
+
+export function readPluginVersion(pluginRoot = PLUGIN_ROOT) {
+  const manifestPath = resolve(pluginRoot, 'plugin.json');
+  if (existsSync(manifestPath)) {
+    try {
+      const raw = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      if (typeof raw.version === 'string' && raw.version.trim()) {
+        return raw.version.trim();
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return '0.0.0';
+}
+
+export const PLUGIN_VERSION = readPluginVersion();
 
 export function resolveAntigravityDir() {
   if (process.env.AGY_CONTEXT_ANTIGRAVITY_DIR) {

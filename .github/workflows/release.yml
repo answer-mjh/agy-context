@@ -35,7 +35,8 @@ jobs:
           ZIP="agy-context-${VERSION}.zip"
           STAGE="dist/agy-context"
           mkdir -p "$STAGE"
-          cp -R plugin.json README.md README.en.md LICENSE NOTICE assets docs skills sidecars "$STAGE"/
+          cp -R plugin.json README.md README.en.md LICENSE NOTICE assets skills sidecars "$STAGE"/
+          rm -f "$STAGE/sidecars/context_panel/README.md"
           (cd dist && zip -qr "$ZIP" "agy-context" && sha256sum "$ZIP" > SHA256SUMS.txt)
           test -s "dist/$ZIP"
           test -s dist/SHA256SUMS.txt

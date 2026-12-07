@@ -132,7 +132,7 @@ Antigravity 不会自动更新第三方插件。agy-context **0.1.6+** 在插件
   - 常规回合直接取最后一轮真实 API `usage`（`input + cacheRead + cacheCreation + output`），与 Antigravity 官方主界面一致；同时展示**有效压缩上限**（如 `512K`）与**模型原生窗口**（如 `1M`）。
   - 执行 `/compact` 刚结束、尚未发送下一条消息前，没有新一轮 API 实测账单，面板会暂用 `固定段 + 摘要估算`（`post_compaction_estimate`），与官方 UI 可能存在轻微估算差；发送任意新消息后立即恢复真实值完全对齐。
 
-- **可选原生界面内联 HUD（Native HUD）**：在偏好设置抽屉开启后（默认关闭、零侵入），经本机回环 CDP（需以 `--remote-debugging-port=0` 启动 Antigravity）在输入框模型选择器右侧直接显示上下文环形进度、输出速度表 + 5 分钟缓存 TTL 圆点、双环配额（5h / 周），并在输入框上方展示只读工作区与 Git 分支；悬停可交互展开三张详卡。
+- **可选原生界面内联 HUD（Native HUD）**：在偏好设置抽屉开启后（默认关闭、零侵入），经本机回环 CDP（需以 `--remote-debugging-port=0` 启动 Antigravity）在输入框模型选择器右侧直接显示上下文环形进度与输出速度表 + 5 分钟缓存 TTL 圆点，并在输入框上方展示只读工作区与 Git 分支条；悬停可交互展开两张详卡。
 
 ## 更新日志
 

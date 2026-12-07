@@ -27,7 +27,7 @@ if (-not (Test-Path $TargetDir)) {
   New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 }
 
-$includeItems = @("plugin.json", "README.md", "README.en.md", "LICENSE", "NOTICE", "assets", "docs", "skills", "sidecars")
+$includeItems = @("plugin.json", "README.md", "README.en.md", "LICENSE", "NOTICE", "assets", "skills", "sidecars")
 foreach ($item in $includeItems) {
   $src = Join-Path $SourceDir $item
   $dst = Join-Path $TargetDir $item
@@ -38,6 +38,14 @@ foreach ($item in $includeItems) {
     } else {
       Copy-Item -Force -Path $src -Destination $dst
     }
+  }
+}
+
+$obsoleteItems = @("docs", "tests", "scripts", "sidecars\context_panel\README.md")
+foreach ($obs in $obsoleteItems) {
+  $obsPath = Join-Path $TargetDir $obs
+  if (Test-Path $obsPath) {
+    Remove-Item -Recurse -Force $obsPath -ErrorAction SilentlyContinue
   }
 }
 

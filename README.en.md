@@ -102,7 +102,7 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
   - Active turns use the latest real API `usage` (`input + cacheRead + cacheCreation + output`), matching Antigravity's official display across both the **effective compaction limit** (e.g., `512K`) and the **native context window** (e.g., `1M`).
   - Right after `/compact` and before the next model request fires, no new API usage exists yet; the panel temporarily shows a `post_compaction_estimate` (`fixed sections + summary estimate`), which may differ slightly from the host UI until the next turn completes.
 
-- **Optional Native Inline HUD**: opt-in via the Preferences drawer (disabled by default, zero auto-modification of shortcuts). When Antigravity runs with `--remote-debugging-port=0`, mounts borderless inline indicators right beside the model selector (Context Ring, Speed Gauge + 5m cache TTL dot, Dual-Ring 5h/7d Quota) plus a read-only Workspace & Git branch strip above the composer, with three interactive hover cards.
+- **Optional Native Inline HUD**: opt-in via the Preferences drawer (disabled by default, zero auto-modification of shortcuts). When Antigravity runs with `--remote-debugging-port=0`, mounts borderless inline indicators right beside the model selector (Context Ring and Speed Gauge + 5m cache TTL dot) plus a read-only Workspace & Git branch strip above the composer, with two interactive hover cards.
 
 ## Changelog
 
