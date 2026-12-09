@@ -250,6 +250,20 @@
   font-variant-numeric: tabular-nums;
   box-sizing: border-box;
   user-select: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hud-border) transparent;
+}
+.hud-popover::-webkit-scrollbar {
+  width: 5px;
+}
+.hud-popover::-webkit-scrollbar-track {
+  background: transparent;
+}
+.hud-popover::-webkit-scrollbar-thumb {
+  background: var(--hud-border);
+  border-radius: 999px;
 }
 .hud-popover.is-open {
   opacity: 1;

@@ -2358,6 +2358,8 @@ async function run() {
       assert.ok(hudSrc10.includes('data-speed-mode'), 'HUD speed popover must include data-speed-mode toggle');
       assert.ok(hudSrc10.includes("s.speedSource === 'streaming'"), 'HUD speed popover must recognize streaming speedSource');
       assert.ok(hudSrc10.includes('.pop-mode-toggle'), 'HUD CSS must include .pop-mode-toggle');
+      assert.ok(hudSrc10.includes('spaceAbove >= spaceBelow'), 'HUD positionPopover must prefer larger side instead of flipping below bottom composer');
+      assert.ok(hudSrc10.includes('overflow-y:auto') || hudSrc10.includes('overflow-y: auto'), 'HUD popover CSS must allow internal vertical scrolling');
       const i18nMatch10 = hudSrc10.match(/const I18N = (\{[\s\S]*?\n  \});/);
       assert.ok(i18nMatch10, 'must extract I18N block from TASK-10 native-hud-script');
       const extractedI18n10 = vm.runInNewContext(`(${i18nMatch10[1]})`);

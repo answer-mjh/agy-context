@@ -1146,15 +1146,36 @@
   function positionPopover(anchorEl) {
     if (!popoverEl || !anchorEl) return;
     const anchorRect = anchorEl.getBoundingClientRect();
-    const popRect = popoverEl.getBoundingClientRect();
     const vw = window.innerWidth || 1024;
-    let top = anchorRect.top - popRect.height - 8;
-    if (top < 8) {
-      top = anchorRect.bottom + 8;
+    const vh = window.innerHeight || 768;
+    const margin = 8;
+    const gap = 8;
+    const spaceAbove = Math.max(0, anchorRect.top - margin - gap);
+    const spaceBelow = Math.max(0, vh - anchorRect.bottom - margin - gap);
+
+    // Clear previous maxHeight to measure natural height first
+    popoverEl.style.maxHeight = '';
+    const naturalRect = popoverEl.getBoundingClientRect();
+
+    // Place above if it fits above OR if above has more space than below (typical bottom composer)
+    const placeAbove = naturalRect.height <= spaceAbove || spaceAbove >= spaceBelow;
+    const availSpace = placeAbove ? spaceAbove : spaceBelow;
+    const clampedMaxH = Math.max(160, Math.floor(availSpace));
+    popoverEl.style.maxHeight = clampedMaxH + 'px';
+
+    const popRect = popoverEl.getBoundingClientRect();
+    const finalH = Math.min(popRect.height, clampedMaxH);
+    let top = placeAbove
+      ? (anchorRect.top - finalH - gap)
+      : (anchorRect.bottom + gap);
+    if (top < margin) top = margin;
+    if (top + finalH > vh - margin) {
+      top = Math.max(margin, vh - margin - finalH);
     }
+
     let left = anchorRect.left + (anchorRect.width - popRect.width) / 2;
-    const maxLeft = Math.max(8, vw - popRect.width - 8);
-    if (left < 8) left = 8;
+    const maxLeft = Math.max(margin, vw - popRect.width - margin);
+    if (left < margin) left = margin;
     if (left > maxLeft) left = maxLeft;
     popoverEl.style.top = Math.round(top) + 'px';
     popoverEl.style.left = Math.round(left) + 'px';
@@ -1196,6 +1217,7 @@
     activePillEl = null;
     if (!popoverEl) return;
     popoverEl.classList.remove('is-open');
+    popoverEl.style.maxHeight = '';
     popoverEl.style.top = '-9999px';
     popoverEl.style.left = '-9999px';
   }
