@@ -106,6 +106,12 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 
 ## Changelog
 
+### v0.1.11
+- **Added "Token Usage" Hero tile in Context Stats**: upgraded the top telemetry strip to a responsive 9-tile full-row grid (4 Hero tiles + 5 Mini tiles across desktop, tablet, and 440px sidebar), adding a dedicated Token Usage tile with total billable tokens, USD estimated cost badge, 3-segment Cache / Fresh Input / Output bar, breakdown subtitle, and click-to-jump to the Token Stats donut.
+- **Aligned Native HUD & panel "Turns / Steps" metric**: fixed the Native HUD speed popover using raw trajectory event count (`totalSteps`) instead of LLM request steps (`requests`); the main row now matches the panel, while raw trajectory count is preserved under More Stats as `Raw Steps`.
+- **Eliminated buffered-burst & short-sample speed spikes**: introduced shared `isBufferedBurst()` gating in `official-context.mjs` across per-call speed, official totals, `session-detail.mjs`, and `projection.mjs` (`CACHE_VERSION` bumped to `16`), and prevented `hud-snapshot.mjs` from falling back past `isShortSample` to unfiltered raw speeds—removing `7,000–14,000+ tok/s` peak artifacts and inflated session/Insights averages.
+- **Full Decode / E2E popover sync & streaming badge fix**: added a synced `Decode | E2E` toggle pill in the Native HUD speed popover header so clicking either the inline gauge or the popover toggle updates Avg / Peak / Latest speed, the throughput sparkline, and the More Stats counterpart row together; fixed `speedSource === 'streaming'` being mislabeled as Estimated.
+
 ### v0.1.10
 - **Slimmed release & local install footprint (-43.5%)**: excluded non-runtime `docs/` from GitHub Release zips and `scripts/install-plugin.ps1` while automatically cleaning up obsolete files on install, shrinking the installed plugin footprint from `1.64 MB` to `0.93 MB`.
 - **Removed redundant inline Account Quota ring beside the model selector**: since Antigravity's native UI now displays account quota directly, removed the Native HUD dual-ring quota indicator, popover, Preferences toggle, and 3-second LS RPC quota polling (keeping the sidebar Insights quota runway & AI credits strip intact); inline indicators now focus cleanly on Context Ring + Speed Gauge/5m TTL dot.

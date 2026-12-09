@@ -136,6 +136,12 @@ Antigravity 不会自动更新第三方插件。agy-context **0.1.6+** 在插件
 
 ## 更新日志
 
+### v0.1.11
+- **Context 面板「上下文统计」新增「Token 消耗」核心指标卡**：顶部遥测带升级为 9 格满行网格（4 张 Hero 卡 + 5 张 Mini 卡，全断点零留白），新增第 4 张 Hero 卡直观展示累计计费 Token 总量、参考费用徽章、缓存/新输入/输出三段占比条与 `入/缓/出` 拆解，点击直达下方「Token 统计」环形图。
+- **统一 Native HUD 与面板「轮次 / 步数」口径**：修复 Native HUD 速度弹窗主行误用底层轨迹总条数（`totalSteps`）导致与面板步数（`requests`）不一致的问题；主行统一显示模型推理请求数，并将底层轨迹总条数移入「更多统计」折叠区作为「轨迹步数 / Raw Steps」保留。
+- **修复速度峰值与均速受短样本及整块到达（Buffered Burst）污染**：在 `official-context.mjs` 抽出共用函数 `isBufferedBurst`，同步覆盖单步测速、官方汇总、`session-detail.mjs` 与 `projection.mjs`（`CACHE_VERSION` 升至 `16`），并在 `hud-snapshot.mjs` 禁止 `isShortSample` 穿透至未过滤原始速率，消除 `7,000~14,000+ tok/s` 异常尖刺与均速虚高。
+- **修复 Native HUD 切换 E2E 弹窗联动与流式徽章**：速度弹窗标题栏新增可点击的 `解码 | E2E` 模式切换胶囊（与行内速度环双向同步），弹窗内平均/峰值/最近速度、吞吐曲线与折叠区对照行全部实时联动；修复 `speedSource === 'streaming'` 被误标为「估算」的徽章判定。
+
 ### v0.1.10
 - **安装包与本地部署瘦身（-43.5%）**：GitHub Release 打包与 `scripts/install-plugin.ps1` 排除非运行时 `docs/` 目录并自动清理旧版残留，安装目录体积从 `1.64 MB` 降至 `0.93 MB`。
 - **移除模型选择器旁冗余账号额度环**：官方主界面已内置账号额度提示，本次从 Native HUD 前后端、偏好设置抽屉与每 3 秒 LS RPC 轮询中彻底移除双环配额及账号额度悬浮卡（侧边栏 Insights 页的配额续航条与 AI 积分条保持不动）；行内栏精简为上下文环 + 速度表/5m TTL 圆点。
