@@ -106,6 +106,9 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 
 ## Changelog
 
+### v0.1.12
+- **Fixed Native HUD popover flipping below the composer when expanding "More Stats"**: reworked `positionPopover()` to compare available space above vs. below the anchor and stay on the larger side (keeping bottom-composer popovers above the input box), clamping `maxHeight` dynamically with a themed internal vertical scrollbar (`overflow-y: auto`, `overscroll-behavior: contain`) so tall popovers remain reachable in short windows.
+
 ### v0.1.11
 - **Added "Token Usage" Hero tile in Context Stats**: upgraded the top telemetry strip to a responsive 9-tile full-row grid (4 Hero tiles + 5 Mini tiles across desktop, tablet, and 440px sidebar), adding a dedicated Token Usage tile with total billable tokens, USD estimated cost badge, 3-segment Cache / Fresh Input / Output bar, breakdown subtitle, and click-to-jump to the Token Stats donut.
 - **Aligned Native HUD & panel "Turns / Steps" metric**: fixed the Native HUD speed popover using raw trajectory event count (`totalSteps`) instead of LLM request steps (`requests`); the main row now matches the panel, while raw trajectory count is preserved under More Stats as `Raw Steps`.
