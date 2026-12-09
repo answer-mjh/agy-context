@@ -23,6 +23,9 @@ export const COLD_START_THRESHOLD_PCT = 10;
 export const WARM_START_THRESHOLD_PCT = 70;
 export const SHORT_SAMPLE_MIN_STREAM_MS = 300;
 export const SHORT_SAMPLE_MIN_OUTPUT_TOKENS = 16;
+export const BUFFERED_BURST_MAX_STREAM_RATIO = 0.2;
+export const BUFFERED_BURST_MIN_SPEED = 300;
+export const MAX_PLAUSIBLE_DECODE_TPS = 1500;
 
 /**
  * Classify prompt cache start efficiency from cacheHitRate (0..1) and totalPromptTokens.
@@ -37,16 +40,36 @@ export function classifyCacheStart(cacheHitRate, totalPromptTokens) {
 }
 
 /**
- * Evaluate per-call decode throughput with sparse-sample micro-burst gating.
+ * Detect server-side buffered burst arrivals (long TTFT + tiny tail flush) or implausible decode spikes.
  */
-export function evaluateCallSpeed(outputTokens, streamingMsExact) {
+export function isBufferedBurst(outputTokens, streamingMsExact, totalCallMs = 0) {
+  const out = Math.max(0, Number(outputTokens) || 0);
+  const streamMs = Number.isFinite(streamingMsExact) && streamingMsExact > 0 ? streamingMsExact : 0;
+  if (out <= 0 || streamMs <= 0) return false;
+  const rawSpeed = out / (streamMs / 1000);
+  if (rawSpeed > MAX_PLAUSIBLE_DECODE_TPS) return true;
+  const totalMs = Number.isFinite(totalCallMs) && totalCallMs > 0 ? totalCallMs : 0;
+  if (totalMs > 0 && (streamMs / totalMs) < BUFFERED_BURST_MAX_STREAM_RATIO && rawSpeed > BUFFERED_BURST_MIN_SPEED) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Evaluate per-call decode throughput with sparse-sample micro-burst & buffered-burst gating.
+ */
+export function evaluateCallSpeed(outputTokens, streamingMsExact, totalCallMs = 0) {
   const out = Math.max(0, Number(outputTokens) || 0);
   const streamMs = Number.isFinite(streamingMsExact) && streamingMsExact > 0 ? streamingMsExact : 0;
   if (out <= 0 || streamMs <= 0) {
     return { displaySpeed: null, rawSpeed: null, isShortSample: false };
   }
   const rawSpeed = Math.round((out / (streamMs / 1000)) * 10) / 10;
-  if (out < SHORT_SAMPLE_MIN_OUTPUT_TOKENS || streamMs < SHORT_SAMPLE_MIN_STREAM_MS) {
+  if (
+    out < SHORT_SAMPLE_MIN_OUTPUT_TOKENS
+    || streamMs < SHORT_SAMPLE_MIN_STREAM_MS
+    || isBufferedBurst(out, streamMs, totalCallMs)
+  ) {
     return { displaySpeed: null, rawSpeed, isShortSample: true };
   }
   return { displaySpeed: rawSpeed, rawSpeed, isShortSample: false };
@@ -284,7 +307,8 @@ function extractTimingTelemetry(entries) {
 
     const usage = usageOf(chatModel);
     const out = usage.outputTokens;
-    const speedValid = stream >= MIN_STREAM_MS && out >= MIN_OUTPUT_TOKENS_FOR_SPEED;
+    const speedEval = evaluateCallSpeed(out, stream, total);
+    const speedValid = speedEval.displaySpeed !== null;
     const stepIndices = Array.isArray(entry.stepIndices)
       ? entry.stepIndices.map(toInt).filter(idx => idx >= 0)
       : [];
@@ -311,7 +335,7 @@ function extractTimingTelemetry(entries) {
       streamingMs += stream;
       streamingOutputTokens += out;
       samples++;
-      latestOutputTokensPerSec = Math.round((out / (stream / 1000)) * 10) / 10;
+      latestOutputTokensPerSec = speedEval.displaySpeed;
     }
   }
 

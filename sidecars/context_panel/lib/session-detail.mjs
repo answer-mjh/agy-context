@@ -437,7 +437,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
         modelDurMs = officialTiming.totalMs;
         stepStreamingMs = officialTiming.streamingMs;
         stepStreamingExact = officialTiming.streamingMsExact ?? officialTiming.streamingMs ?? 0;
-        stepSpeedValid = officialTiming.speedValid ?? (stepStreamingExact >= MIN_STREAM_MS && s.outputTokens >= MIN_OUTPUT_TOKENS_FOR_SPEED);
+        stepSpeedValid = officialTiming.speedValid ?? (evaluateCallSpeed(s.outputTokens, stepStreamingExact, modelDurMs).displaySpeed !== null);
         stepTtftMs = officialTiming.ttftMs;
       } else {
         const nextStep = steps[i + 1];
@@ -636,7 +636,8 @@ export function analyzeSession(convId, parsed, meta, official = null) {
       const callTotalMs = officialCall && officialCall.totalMs > 0 ? officialCall.totalMs : modelDurMs;
       const speedEval = evaluateCallSpeed(
         callOutput,
-        callStreamExact > 0 ? callStreamExact : (officialCall ? 0 : callTotalMs)
+        callStreamExact > 0 ? callStreamExact : (officialCall ? 0 : callTotalMs),
+        callTotalMs
       );
       const e2eEval = evaluateCallSpeed(callOutput, callTotalMs);
       const callStatus = officialCall?.hasError

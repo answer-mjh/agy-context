@@ -188,6 +188,26 @@
       ctxMetrics.sourceMeta.tip || '',
     ].filter(Boolean).join('\n');
 
+    const billableTotal = Math.max(0, Number(ts.billableTotal) || 0);
+    const freshInTokens = Math.max(0, Number(ts.inputTokens) || 0) + Math.max(0, Number(ts.cacheCreationTokens) || 0);
+    const cacheReadTokens = Math.max(0, Number(ts.cacheReadTokens) || 0);
+    const outputTokens = Math.max(0, Number(ts.outputTokens) || 0);
+    const hasBillableTokens = billableTotal > 0;
+    const tokenSegDenom = Math.max(1, freshInTokens + cacheReadTokens + outputTokens);
+    const tokenCachePct = hasBillableTokens ? (cacheReadTokens / tokenSegDenom) * 100 : 0;
+    const tokenFreshPct = hasBillableTokens ? (freshInTokens / tokenSegDenom) * 100 : 0;
+    const tokenOutPct = hasBillableTokens ? Math.max(0, 100 - tokenCachePct - tokenFreshPct) : 0;
+    const tokenUsageTitle = [
+      `${t('tokenUsageLabel')}: ${fmtTokens(billableTotal)} (${fmtCost(cs.cost || 0)})`,
+      `${t('tokenInShort')}: ${fmtTokens(ts.inputTokens || 0)}${(ts.cacheCreationTokens || 0) > 0 ? ` (+${fmtTokens(ts.cacheCreationTokens)} cache write)` : ''} · ${t('tokenCacheShort')}: ${fmtTokens(cacheReadTokens)} · ${t('tokenOutShort')}: ${fmtTokens(outputTokens)}`,
+      tokenPlanner && tokenCompaction && tokenCompaction.calls > 0
+        ? `${t('tokenSplitPlanner')} ${fmtTokens(tokenPlanner.billableTotal || 0)} · ${t('tokenSplitCompaction')} ${fmtTokens(tokenCompaction.billableTotal || 0)}`
+        : '',
+    ].filter(Boolean).join('\n');
+    const tokenUsageSub = hasBillableTokens
+      ? `${t('tokenInShort')} ${fmtTokens(freshInTokens)} · ${t('tokenCacheShort')} ${fmtTokens(cacheReadTokens)} · ${t('tokenOutShort')} ${fmtTokens(outputTokens)}`
+      : t('noRecords');
+
     const speedSubParts = [];
     if (showAvg) speedSubParts.push(`${t('speedAvgShort')} ${tm.outputTokensPerSec}`);
     if (tm.avgTtftMs > 0) speedSubParts.push(`${t('ttftShort')} ${fmtDuration(tm.avgTtftMs)}`);
@@ -225,7 +245,7 @@
             <span class="card-subtitle mono">${escHtml(meta.title || '')}</span>
           </div>
 
-          <!-- 8-Tile Unified Stats Strip (3 Telemetry Hero Tiles + 5 Activity Tiles) -->
+          <!-- 9-Tile Unified Stats Strip (4 Telemetry Hero Tiles + 5 Activity Tiles) -->
           <div class="dsh-stat-strip">
             <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${cacheTone}" data-jump="token-stats" title="${escHtml(cacheTitle)}">
               <div class="dsh-tile-top">
@@ -269,6 +289,26 @@
               <div class="dsh-tile-foot">
                 <span class="dsh-stat-lbl">${escHtml(t('contextUsageLabel'))}</span>
                 <span class="dsh-tile-sub mono">${ctxMetrics.isUnavailable ? '—' : escHtml(fmtTokens(ctxMetrics.usedTokens))} / ${escHtml(fmtTokens(ctxMetrics.effectiveWindow))}</span>
+              </div>
+            </div>
+
+            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${hasBillableTokens ? 'purple' : 'muted'}" data-jump="token-stats" title="${escHtml(tokenUsageTitle)}">
+              <div class="dsh-tile-top">
+                <div class="dsh-stat-num" style="color:${hasBillableTokens ? 'var(--cat-injected)' : 'var(--ink-muted)'}">${hasBillableTokens ? escHtml(fmtTokens(billableTotal)) : '—'}</div>
+                ${hasBillableTokens ? `<span class="dsh-token-cost-badge mono">${escHtml(fmtCost(cs.cost || 0))}</span>` : ''}
+              </div>
+              <div class="dsh-tile-visual">
+                <div class="dsh-tile-bar dsh-tile-bar--segmented">
+                  ${hasBillableTokens ? `
+                    <div class="dsh-tile-seg" style="width:${tokenCachePct.toFixed(1)}%;background:var(--good)"></div>
+                    <div class="dsh-tile-seg" style="width:${tokenFreshPct.toFixed(1)}%;background:var(--cat-user)"></div>
+                    <div class="dsh-tile-seg" style="width:${tokenOutPct.toFixed(1)}%;background:var(--cat-assistant)"></div>
+                  ` : ''}
+                </div>
+              </div>
+              <div class="dsh-tile-foot">
+                <span class="dsh-stat-lbl">${escHtml(t('tokenUsageLabel'))}</span>
+                <span class="dsh-tile-sub mono">${escHtml(tokenUsageSub)}</span>
               </div>
             </div>
 

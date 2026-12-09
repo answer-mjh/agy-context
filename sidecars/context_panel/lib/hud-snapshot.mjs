@@ -165,16 +165,34 @@ function buildSpeedSessionStats(overview, tokens, timing) {
   const latestStep = steps.length > 0 ? steps[steps.length - 1] : null;
 
   let peakDecodeTps = 0;
+  let peakE2eTps = 0;
+  let latestE2eTps = 0;
   const recentCalls = [];
 
   for (const step of steps) {
     if (!step || typeof step !== 'object') continue;
-    const stepTps = Number(step.displayTokensPerSec)
-      || Number(step.tokensPerSec)
-      || Number(step.rawTokensPerSec)
-      || 0;
+    const hasDisplayField = Object.prototype.hasOwnProperty.call(step, 'displayTokensPerSec');
+    let stepTps = 0;
+    if (!step.isShortSample) {
+      if (hasDisplayField) {
+        const d = Number(step.displayTokensPerSec);
+        stepTps = Number.isFinite(d) && d > 0 ? d : 0;
+      } else {
+        const legacy = Number(step.tokensPerSec);
+        stepTps = Number.isFinite(legacy) && legacy > 0 ? legacy : 0;
+      }
+    }
     if (stepTps > peakDecodeTps) {
       peakDecodeTps = stepTps;
+    }
+
+    const rawE2e = Number(step.e2eTokensPerSec);
+    const stepE2e = Number.isFinite(rawE2e) && rawE2e > 0 ? rawE2e : 0;
+    if (stepE2e > peakE2eTps) {
+      peakE2eTps = stepE2e;
+    }
+    if (stepE2e > 0) {
+      latestE2eTps = stepE2e;
     }
 
     const totalPrompt = toInt(step.actual?.totalPromptTokens);
@@ -184,9 +202,10 @@ function buildSpeedSessionStats(overview, tokens, timing) {
       ? step.actual.cacheHitRate
       : (totalPrompt > 0 ? cacheRead / totalPrompt : 0);
 
-    if (stepTps > 0 || totalPrompt > 0) {
+    if (stepTps > 0 || stepE2e > 0) {
       recentCalls.push({
         tps: round1(stepTps),
+        e2eTps: round1(stepE2e),
         cacheHitPct: Math.round(Math.max(0, Math.min(100, cacheRatio * 100)) * 10) / 10,
         outputTokens: toInt(step.actual?.outputTokens),
         ttftMs: toInt(step.ttftMs),
@@ -204,6 +223,8 @@ function buildSpeedSessionStats(overview, tokens, timing) {
     billableTotal: Number(tokens?.billableTotal) || 0,
     costUsd: Math.round((Number(overview?.stats?.context?.cost) || 0) * 10000) / 10000,
     peakDecodeTps: round1(peakDecodeTps),
+    peakE2eTps: round1(peakE2eTps),
+    latestE2eTps: round1(latestE2eTps),
     modelMs: Number(timing?.modelMs) || 0,
     toolMs: Number(timing?.toolMs) || 0,
     latestOutputTokens: toInt(latestStep?.actual?.outputTokens),

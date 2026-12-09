@@ -77,6 +77,10 @@
       speedTtlCold: '已冷却',
       speedToolCalls: '工具调用',
       speedCompactions: '上下文压缩',
+      speedRawSteps: '轨迹步数',
+      speedModeDecode: '解码',
+      speedModeE2e: 'E2E',
+      speedDecodeAvg: '流式 Decode',
       speedClickHint: '点击速度表切换 Decode / E2E',
       speedModelTime: '模型用时',
       speedToolTime: '工具用时',
@@ -148,6 +152,10 @@
       speedTtlCold: 'Cold',
       speedToolCalls: 'Tool Calls',
       speedCompactions: 'Compactions',
+      speedRawSteps: 'Raw Steps',
+      speedModeDecode: 'Decode',
+      speedModeE2e: 'E2E',
+      speedDecodeAvg: 'Decode Avg',
       speedClickHint: 'Click gauge to toggle Decode / E2E',
       speedModelTime: 'Model Time',
       speedToolTime: 'Tool Time',
@@ -505,6 +513,20 @@
       const key = ctxRow.getAttribute('data-ctx-toggle') || '';
       expandedCtxKey = expandedCtxKey === key ? '' : key;
       refreshOpenPopoverInPlace();
+      return;
+    }
+
+    const modeBtn = ev.target.closest('[data-speed-mode]');
+    if (modeBtn) {
+      ev.stopPropagation();
+      const nextMode = modeBtn.getAttribute('data-speed-mode') === 'e2e' ? 'e2e' : 'decode';
+      if (speedMode !== nextMode) {
+        speedMode = nextMode;
+        renderBar();
+        const refreshed = findPillByType('speed');
+        if (refreshed) showPopover('speed', refreshed);
+        else refreshOpenPopoverInPlace();
+      }
       return;
     }
 
@@ -990,18 +1012,32 @@
     const sess = s.session && typeof s.session === 'object' ? s.session : {};
     const ttl = getTtlState();
     const recentCalls = Array.isArray(sess.recentCalls) ? sess.recentCalls : [];
-    const avgTps = Number(s.avgDecodeTps) || 0;
-    const peakTps = Number(sess.peakDecodeTps) || 0;
-    const latestTps = Number(s.latestDecodeTps) || 0;
+    const isE2e = speedMode === 'e2e';
+    const avgTps = isE2e
+      ? (Number(s.e2eTps) || 0)
+      : (Number(s.avgDecodeTps) || 0);
+    const peakTps = isE2e
+      ? (Number(sess.peakE2eTps) || Number(s.e2eTps) || 0)
+      : (Number(sess.peakDecodeTps) || 0);
+    const latestTps = isE2e
+      ? (Number(sess.latestE2eTps) || Number(s.e2eTps) || 0)
+      : (Number(s.latestDecodeTps) || 0);
     const modelText = String(sess.actualModel || (isZh() ? s.modelLabelZh : s.modelLabel) || s.modelLabel || '--');
-    const srcBadge = s.speedSource === 'measured' || s.speedSource === 'official'
+    const srcBadge = s.speedSource === 'streaming' || s.speedSource === 'measured' || s.speedSource === 'official'
       ? tr('speedSrcStream')
       : tr('speedSrcEst');
 
-    let html = '<div class="pop-head"><span class="pop-title">' + esc(tr('speedTitle')) + '</span></div>';
+    let html = '<div class="pop-head"><span class="pop-title">' + esc(tr('speedTitle')) + '</span>'
+      + '<span class="pop-mode-toggle" role="group">'
+      + '<button type="button" class="pop-mode-btn' + (!isE2e ? ' is-active' : '') + '" data-speed-mode="decode">' + esc(tr('speedModeDecode')) + '</button>'
+      + '<button type="button" class="pop-mode-btn' + (isE2e ? ' is-active' : '') + '" data-speed-mode="e2e">' + esc(tr('speedModeE2e')) + '</button>'
+      + '</span></div>';
 
+    const stepCount = sess.requests != null
+      ? (Number(sess.requests) || 0)
+      : (Number(sess.totalSteps) || 0);
     html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTurnsSteps')) + '</span>'
-      + '<span class="pop-val">' + esc((sess.turns || 0) + ' / ' + (sess.totalSteps || 0)) + '</span></div>';
+      + '<span class="pop-val">' + esc((sess.turns || 0) + ' / ' + stepCount) + '</span></div>';
     html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedActualModel')) + '</span>'
       + '<span class="pop-val-trunc" title="' + esc(modelText) + '">' + esc(modelText) + '</span></div>';
     html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTotalTokens')) + '</span>'
@@ -1016,21 +1052,24 @@
       + '<span class="pop-val">' + (latestTps > 0 ? latestTps.toFixed(1) + ' tok/s' : '--') + '</span></div>';
 
     // Embedded throughput & cache chart card
-    const validRecentTps = recentCalls
-      .map((c) => Number(c && c.tps) || 0)
-      .filter((v) => v > 0);
-    const recentAvgTps = validRecentTps.length > 0
-      ? (validRecentTps.reduce((a, b) => a + b, 0) / validRecentTps.length)
+    const chartCalls = recentCalls
+      .map((c) => ({
+        tps: isE2e ? (Number(c && c.e2eTps) || 0) : (Number(c && c.tps) || 0),
+        cacheHitPct: Number(c && c.cacheHitPct) || 0,
+      }))
+      .filter((c) => c.tps > 0);
+    const recentAvgTps = chartCalls.length > 0
+      ? (chartCalls.reduce((a, b) => a + b.tps, 0) / chartCalls.length)
       : avgTps;
-    const chartMeta = recentCalls.length > 0
+    const chartMeta = chartCalls.length > 0
       ? (isZh()
-        ? ('近 ' + recentCalls.length + ' 次 均值 ' + recentAvgTps.toFixed(0) + ' tok/s')
-        : ('Last ' + recentCalls.length + ' · Avg ' + recentAvgTps.toFixed(0) + ' tok/s'))
+        ? ('近 ' + chartCalls.length + ' 次 均值 ' + recentAvgTps.toFixed(0) + ' tok/s')
+        : ('Last ' + chartCalls.length + ' · Avg ' + recentAvgTps.toFixed(0) + ' tok/s'))
       : '';
     html += '<div class="pop-chart-card">'
       + '<div class="pop-chart-head"><span class="pop-chart-title">' + esc(tr('speedChartTitle')) + '</span>'
       + '<span class="pop-chart-meta">' + esc(chartMeta) + '</span></div>'
-      + renderThroughputSvg(recentCalls, recentAvgTps)
+      + renderThroughputSvg(chartCalls, recentAvgTps)
       + '<div class="pop-chart-legend">'
       + '<span class="pop-leg-item"><span class="pop-leg-line" style="background:var(--hud-chart-speed);"></span>' + esc(tr('speedLegendTps')) + '</span>'
       + '<span class="pop-leg-item"><span class="pop-leg-line" style="background:var(--hud-chart-cache);"></span>' + esc(tr('speedLegendCache')) + '</span>'
@@ -1051,8 +1090,13 @@
       + '</button>';
     if (moreStatsOpen) {
       html += '<div class="pop-more-body">';
-      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedE2e')) + '</span>'
-        + '<span class="pop-val">' + (Number(s.e2eTps) || 0).toFixed(1) + ' tok/s</span></div>';
+      if (isE2e) {
+        html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedDecodeAvg')) + '</span>'
+          + '<span class="pop-val">' + (Number(s.avgDecodeTps) || 0).toFixed(1) + ' tok/s</span></div>';
+      } else {
+        html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedE2e')) + '</span>'
+          + '<span class="pop-val">' + (Number(s.e2eTps) || 0).toFixed(1) + ' tok/s</span></div>';
+      }
       if (ttl.hasCall) {
         html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedTtl')) + '</span>'
           + '<span class="pop-val" data-pop-ttl-val="1">' + esc(ttl.idleSec + 's · ' + ttl.label) + '</span></div>';
@@ -1061,6 +1105,8 @@
         + '<span class="pop-val">' + esc(fmtInt(sess.toolCalls || 0)) + '</span></div>';
       html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedCompactions')) + '</span>'
         + '<span class="pop-val">' + esc(fmtInt(sess.checkpoints || 0)) + '</span></div>';
+      html += '<div class="pop-row"><span class="pop-key">' + esc(tr('speedRawSteps')) + '</span>'
+        + '<span class="pop-val">' + esc(fmtInt(sess.totalSteps || 0)) + '</span></div>';
       html += '<div class="pop-hint">' + esc(tr('speedClickHint')) + '</div>';
       html += '</div>';
     }

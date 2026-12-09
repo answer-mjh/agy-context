@@ -1453,8 +1453,11 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   gap: 8px;
 }
 
-.dsh-stat-strip > .dsh-stat-tile--rich,
-.dsh-stat-strip > .dsh-stat-tile:nth-child(8) {
+.dsh-stat-strip > .dsh-stat-tile--rich {
+  grid-column: span 3;
+}
+
+.dsh-stat-strip > .dsh-stat-tile--events {
   grid-column: span 2;
 }
 
@@ -1519,6 +1522,11 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   background: color-mix(in srgb, var(--accent) 5%, var(--surface-well));
 }
 .dsh-stat-tile--rich[data-tone="accent"]::before { background: var(--accent); opacity: 0.85; }
+
+.dsh-stat-tile--rich[data-tone="purple"] {
+  background: color-mix(in srgb, var(--cat-injected) 5%, var(--surface-well));
+}
+.dsh-stat-tile--rich[data-tone="purple"]::before { background: var(--cat-injected); opacity: 0.85; }
 
 .dsh-stat-tile--rich[data-jump]:hover {
   background: var(--surface-hover);
@@ -1663,6 +1671,22 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   flex-shrink: 1;
 }
 
+.dsh-token-cost-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--cat-injected);
+  background: color-mix(in srgb, var(--cat-injected) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--cat-injected) 28%, var(--border));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .dsh-tile-top .speed-mode-toggle {
   flex-shrink: 0;
   background: var(--surface);
@@ -1692,6 +1716,17 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
 .dsh-tile-fill {
   height: 100%;
   border-radius: var(--radius-pill);
+  transition: width 260ms ease;
+}
+
+.dsh-tile-bar--segmented {
+  display: flex;
+  gap: 1px;
+}
+
+.dsh-tile-seg {
+  height: 100%;
+  min-width: 0;
   transition: width 260ms ease;
 }
 
@@ -3132,9 +3167,10 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
 @media (max-width: 1160px) {
   .dsh-ins-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dsh-rank-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .dsh-stat-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .dsh-stat-strip > .dsh-stat-tile--rich { grid-column: auto; }
-  .dsh-stat-strip > .dsh-stat-tile:nth-child(8) { grid-column: span 2; }
+  .dsh-stat-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dsh-stat-strip > .dsh-stat-tile--rich { grid-column: span 3; }
+  .dsh-stat-strip > .dsh-stat-tile--mini { grid-column: span 2; }
+  .dsh-stat-strip > .dsh-stat-tile--events { grid-column: span 4; }
   .grid-fleet-top { grid-template-columns: 1fr; }
   .fleet-lane { grid-template-columns: 116px minmax(0, 1fr); }
 }
@@ -3145,9 +3181,10 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
   .dsh-donut-row,
   .dsh-rank-4,
   .dsh-meta-grid { grid-template-columns: 1fr; }
-  .dsh-stat-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .dsh-stat-strip > .dsh-stat-tile--rich { grid-column: auto; }
-  .dsh-stat-strip > .dsh-stat-tile:nth-child(8) { grid-column: span 2; }
+  .dsh-stat-strip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dsh-stat-strip > .dsh-stat-tile--rich { grid-column: span 3; }
+  .dsh-stat-strip > .dsh-stat-tile--mini { grid-column: span 2; }
+  .dsh-stat-strip > .dsh-stat-tile--events { grid-column: span 4; }
   .dsh-donut-body { flex-direction: column; align-items: stretch; }
   .fleet-summary-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .fleet-level-cards { grid-template-columns: 1fr; }
@@ -3157,8 +3194,9 @@ body[data-view="aux"] .split-panel { grid-template-columns: 1fr; }
 
 @media (max-width: 620px) {
   .dsh-stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dsh-stat-strip > .dsh-stat-tile--mini { grid-column: auto; }
   .dsh-stat-strip > .dsh-stat-tile--rich,
-  .dsh-stat-strip > .dsh-stat-tile:nth-child(8) { grid-column: 1 / -1; }
+  .dsh-stat-strip > .dsh-stat-tile--events { grid-column: 1 / -1; }
 }
 
 @media (max-width: 560px) {
@@ -3777,7 +3815,7 @@ html, body {
 }
 
 /* 5. Module 4: Context Single-Session Suite */
-/* Harmonize 8-tile Context Stats telemetry strip with new tokens while keeping structure/layout intact */
+/* Harmonize 9-tile Context Stats telemetry strip with new tokens while keeping structure/layout intact */
 .dsh-stat-tile {
   border-radius: var(--radius-md);
   box-shadow: var(--card-inset-highlight);

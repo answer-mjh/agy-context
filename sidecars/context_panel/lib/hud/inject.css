@@ -292,6 +292,35 @@
   background: var(--hud-badge-bg);
   color: var(--hud-muted);
 }
+.pop-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--hud-badge-bg);
+  border: 1px solid var(--hud-border);
+}
+.pop-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--hud-muted);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  padding: 2px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.pop-mode-btn:hover {
+  color: var(--hud-ink);
+}
+.pop-mode-btn.is-active {
+  background: var(--hud-accent);
+  color: #ffffff;
+}
 .pop-summary {
   display: flex;
   align-items: baseline;

@@ -18,6 +18,7 @@ import { buildNativeHudScript } from '../sidecars/context_panel/lib/native-hud-s
 import {
   classifyCacheStart,
   evaluateCallSpeed,
+  isBufferedBurst,
   officialCompositionWithSplit,
   officialFixedTotals,
   parseDurationMs,
@@ -1909,6 +1910,23 @@ async function run() {
         assert.ok(typeof zhVal === 'string' && zhVal.trim().length > 0 && zhVal !== k, `zh.${k} must resolve`);
         assert.ok(typeof enVal === 'string' && enVal.trim().length > 0 && enVal !== k, `en.${k} must resolve`);
       }
+      for (const k of ['tokenUsageLabel', 'tokenInShort', 'tokenCacheShort', 'tokenOutShort']) {
+        assert.ok(zhAllKeys.includes(k) && enAllKeys.includes(k), `i18n.js must include ${k} in both zh and en`);
+        i18nMod.setLang('zh');
+        const zhVal = i18nMod.t(k);
+        i18nMod.setLang('en');
+        const enVal = i18nMod.t(k);
+        assert.ok(typeof zhVal === 'string' && zhVal.trim().length > 0 && zhVal !== k, `zh.${k} must resolve`);
+        assert.ok(typeof enVal === 'string' && enVal.trim().length > 0 && enVal !== k, `en.${k} must resolve`);
+      }
+      const statsViewSrc = readFileSync(new URL('../sidecars/context_panel/web/js/views/stats.js', import.meta.url), 'utf8');
+      assert.ok(statsViewSrc.includes('tokenUsageLabel'), 'stats.js must render Token Usage rich tile');
+      assert.ok(statsViewSrc.includes('dsh-tile-bar--segmented'), 'stats.js must include segmented token bar');
+      assert.ok(statsViewSrc.includes('dsh-token-cost-badge'), 'stats.js must include token cost badge');
+      const appCssSrc = readFileSync(new URL('../sidecars/context_panel/web/styles/app.css', import.meta.url), 'utf8');
+      assert.equal(appCssSrc.includes('.dsh-stat-tile:nth-child(8)'), false, 'app.css must replace :nth-child(8) with .dsh-stat-tile--events');
+      assert.ok(appCssSrc.includes('.dsh-stat-tile--events'), 'app.css must style .dsh-stat-tile--events');
+      assert.ok(appCssSrc.includes('.dsh-tile-bar--segmented'), 'app.css must style .dsh-tile-bar--segmented');
       console.log('[verify] TASK-05 Native HUD script, router wiring & i18n symmetry OK');
     }
 
@@ -2161,6 +2179,7 @@ async function run() {
       );
       assert.ok(hudSnapA.context.stepCache && hudSnapA.context.stepCache.freshInputTokens === 15000);
       assert.equal(hudSnapA.speed.session.turns, 12);
+      assert.equal(hudSnapA.speed.session.requests, 16);
       assert.equal(hudSnapA.speed.session.totalSteps, 372);
       assert.equal(hudSnapA.speed.session.costUsd, 10.8512);
       assert.equal(hudSnapA.speed.session.peakDecodeTps, 185);
@@ -2180,6 +2199,8 @@ async function run() {
       assert.ok(hudSrc6.includes('pop-chart-svg'), 'speed card must include SVG throughput & cache chart');
       assert.ok(hudSrc6.includes('data-ctx-toggle'), 'context card must support expandable breakdown rows');
       assert.ok(hudSrc6.includes('data-speed-more'), 'speed card must support collapsible more stats');
+      assert.ok(hudSrc6.includes('sess.requests != null'), 'speed card Turns/Steps row must use sess.requests with fallback');
+      assert.ok(hudSrc6.includes('speedRawSteps'), 'speed card more stats must include speedRawSteps');
       const i18nMatch = hudSrc6.match(/const I18N = (\{[\s\S]*?\n  \});/);
       assert.ok(i18nMatch, 'must extract I18N block from native-hud-script');
       const extractedI18n = vm.runInNewContext(`(${i18nMatch[1]})`);
@@ -2236,6 +2257,112 @@ async function run() {
       assert.equal(healHost.getStatus().attachedCount, 1);
       await healHost.stop();
       console.log('[verify] TASK-06 official split, live refresh, HUD cards & host self-heal OK');
+    }
+
+    // 15. TASK-10: Buffered burst gating, HUD E2E popover sync & streaming badge
+    {
+      // 15a. isBufferedBurst & evaluateCallSpeed 3-arg gating
+      assert.equal(isBufferedBurst(3540, 500, 20000), true, '7080 tok/s buffered tail flush must be flagged');
+      const burstEval = evaluateCallSpeed(3540, 500, 20000);
+      assert.equal(burstEval.isShortSample, true);
+      assert.equal(burstEval.displaySpeed, null);
+      assert.equal(burstEval.rawSpeed, 7080);
+      assert.equal(isBufferedBurst(436, 1000, 6211), true, '436 tok/s at 16.1% stream ratio must be flagged as buffered burst');
+      assert.equal(isBufferedBurst(1687, 4800, 6000), false, '351.4 tok/s over 4.8s real streaming must not be flagged');
+      const realFastEval = evaluateCallSpeed(1687, 4800, 6000);
+      assert.equal(realFastEval.isShortSample, false);
+      assert.equal(realFastEval.displaySpeed, 351.5);
+      assert.equal(isBufferedBurst(2500, 1000), true, '2500 tok/s without totalCallMs must still exceed MAX_PLAUSIBLE_DECODE_TPS');
+      const implausibleEval = evaluateCallSpeed(2500, 1000);
+      assert.equal(implausibleEval.isShortSample, true);
+      assert.equal(implausibleEval.displaySpeed, null);
+
+      // 15b. parseOfficialContext filters buffered burst samples from timing totals
+      const parsedBurst = parseOfficialContext([
+        {
+          stepIndices: [1],
+          chatModel: {
+            model: 'gemini-4-neon-high',
+            streamingDuration: '2s',
+            timeToFirstToken: '1s',
+            usage: { inputTokens: 1000, cacheReadTokens: 9000, outputTokens: 200 },
+          },
+        },
+        {
+          stepIndices: [2],
+          chatModel: {
+            model: 'gemini-4-neon-high',
+            streamingDuration: '0.5s',
+            timeToFirstToken: '20s',
+            usage: { inputTokens: 1000, cacheReadTokens: 9000, outputTokens: 3540 },
+          },
+        },
+      ]);
+      assert.equal(parsedBurst.timing.totals.samples, 1, 'buffered burst sample must be excluded from timing.totals.samples');
+      assert.equal(parsedBurst.timing.totals.streamingOutputTokens, 200, 'buffered burst outputTokens must not pollute streamingOutputTokens');
+      assert.equal(parsedBurst.timing.totals.latestOutputTokensPerSec, 100);
+
+      // 15c. buildHudSnapshot never penetrates isShortSample & populates E2E peak/latest/recentCalls
+      const snap10 = await buildHudSnapshot({
+        conversationId: 'conv-task-10',
+        projectionStore: { listSessionsFast: async () => [] },
+        detailStore: {
+          getOverview: async () => ({
+            id: 'conv-task-10',
+            meta: { id: 'conv-task-10', model: 'gemini-4-neon', modelLabel: 'Gemini 4 Neon', modelLabelZh: 'Gemini 4 Neon' },
+            stats: {
+              context: { turns: 3, totalSteps: 20, requests: 4, toolCalls: 2, checkpoints: 0, cost: 0.5 },
+              tokens: { billableTotal: 50000 },
+              timing: { latestOutputTokensPerSec: 120, outputTokensPerSec: 115, endToEndTokensPerSec: 42.5, speedSource: 'streaming' },
+            },
+            timeline: {
+              steps: [
+                {
+                  displayTokensPerSec: 110,
+                  tokensPerSec: 110,
+                  e2eTokensPerSec: 38.2,
+                  isShortSample: false,
+                  actual: { outputTokens: 220, totalPromptTokens: 10000, cacheReadTokens: 9000, cacheHitRate: 0.9 },
+                },
+                {
+                  displayTokensPerSec: null,
+                  tokensPerSec: 14746.8,
+                  rawTokensPerSec: 565243.2,
+                  e2eTokensPerSec: 0,
+                  isShortSample: true,
+                  actual: { outputTokens: 3540, totalPromptTokens: 10000, cacheReadTokens: 9000, cacheHitRate: 0.9 },
+                },
+                {
+                  displayTokensPerSec: 125,
+                  tokensPerSec: 125,
+                  e2eTokensPerSec: 51.6,
+                  isShortSample: false,
+                  actual: { outputTokens: 250, totalPromptTokens: 10000, cacheReadTokens: 9200, cacheHitRate: 0.92 },
+                },
+              ],
+            },
+          }),
+        },
+        readMetaMap: async () => new Map(),
+        resolveBranch: () => ({ available: false }),
+      });
+      assert.equal(snap10.speed.session.peakDecodeTps, 125, 'isShortSample burst must not pollute peakDecodeTps');
+      assert.equal(snap10.speed.session.peakE2eTps, 51.6, 'peakE2eTps must reflect max valid e2eTokensPerSec');
+      assert.equal(snap10.speed.session.latestE2eTps, 51.6, 'latestE2eTps must reflect latest valid e2eTokensPerSec');
+      assert.equal(snap10.speed.session.recentCalls.length, 2, 'zero-speed burst step must be filtered from recentCalls');
+      assert.deepEqual(snap10.speed.session.recentCalls.map((c) => c.e2eTps), [38.2, 51.6]);
+
+      // 15d. buildNativeHudScript markers for mode toggle, streaming badge & I18N symmetry
+      const hudSrc10 = buildNativeHudScript({ version: '0.1.10', config: { lang: 'zh', themeMode: 'auto' } });
+      assert.doesNotThrow(() => new vm.Script(hudSrc10), 'TASK-10 native-hud-script must parse cleanly');
+      assert.ok(hudSrc10.includes('data-speed-mode'), 'HUD speed popover must include data-speed-mode toggle');
+      assert.ok(hudSrc10.includes("s.speedSource === 'streaming'"), 'HUD speed popover must recognize streaming speedSource');
+      assert.ok(hudSrc10.includes('.pop-mode-toggle'), 'HUD CSS must include .pop-mode-toggle');
+      const i18nMatch10 = hudSrc10.match(/const I18N = (\{[\s\S]*?\n  \});/);
+      assert.ok(i18nMatch10, 'must extract I18N block from TASK-10 native-hud-script');
+      const extractedI18n10 = vm.runInNewContext(`(${i18nMatch10[1]})`);
+      assert.deepEqual(Object.keys(extractedI18n10.zh).sort(), Object.keys(extractedI18n10.en).sort(), 'TASK-10 HUD I18N zh/en must be strictly symmetric');
+      console.log('[verify] TASK-10 buffered burst gating, HUD E2E popover sync & streaming badge OK');
     }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');

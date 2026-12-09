@@ -13,13 +13,14 @@ import {
   MIN_OUTPUT_TOKENS_FOR_SPEED,
   MIN_STREAM_MS,
   estimateComposition,
+  evaluateCallSpeed,
   normalizeOutputRatios,
   officialCompositionWithSplit,
   officialFixedTotals,
   parseOfficialContext,
 } from './official-context.mjs';
 
-const CACHE_VERSION = 15;
+const CACHE_VERSION = 16;
 const SLICE_MS = 5 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -338,7 +339,7 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
       if (officialTiming && officialTiming.totalMs > 0) {
         modelDurMs = officialTiming.totalMs;
         stepStreamingExact = officialTiming.streamingMsExact ?? officialTiming.streamingMs ?? 0;
-        stepSpeedValid = officialTiming.speedValid ?? (stepStreamingExact >= MIN_STREAM_MS && s.outputTokens >= MIN_OUTPUT_TOKENS_FOR_SPEED);
+        stepSpeedValid = officialTiming.speedValid ?? (evaluateCallSpeed(s.outputTokens, stepStreamingExact, modelDurMs).displaySpeed !== null);
         stepTtftMs = officialTiming.ttftMs;
       } else {
         const nextStep = parsed.steps[idx + 1];
