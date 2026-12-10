@@ -905,8 +905,30 @@
       });
     });
 
+    let prefetchTimer = null;
+    const clearPrefetchTimer = () => {
+      if (prefetchTimer) {
+        clearTimeout(prefetchTimer);
+        prefetchTimer = null;
+      }
+    };
     container.querySelectorAll('[data-open-session]').forEach(card => {
-      card.addEventListener('click', () => callbacks?.onOpenSession?.(card.getAttribute('data-open-session')));
+      const convId = card.getAttribute('data-open-session');
+      card.addEventListener('pointerenter', () => {
+        clearPrefetchTimer();
+        if (!convId || !callbacks?.onPrefetchSession) return;
+        prefetchTimer = setTimeout(() => {
+          prefetchTimer = null;
+          callbacks.onPrefetchSession(convId);
+        }, 120);
+      });
+      card.addEventListener('pointerleave', () => {
+        clearPrefetchTimer();
+      });
+      card.addEventListener('click', () => {
+        clearPrefetchTimer();
+        callbacks?.onOpenSession?.(convId);
+      });
     });
   }
 

@@ -50,6 +50,9 @@ import {
   parseSemver,
 } from '../sidecars/context_panel/lib/updater.mjs';
 import { DEFAULT_PREFS, sanitizePrefs, savePrefs } from '../sidecars/context_panel/lib/prefs.mjs';
+import { countLines, estimateTokens } from '../sidecars/context_panel/lib/tokenizer.mjs';
+import { parseToolResultContent } from '../sidecars/context_panel/lib/parser.mjs';
+import { readConversationMetaMap } from '../sidecars/context_panel/lib/sqlite-meta.mjs';
 
 const TEST_CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -2365,6 +2368,240 @@ async function run() {
       const extractedI18n10 = vm.runInNewContext(`(${i18nMatch10[1]})`);
       assert.deepEqual(Object.keys(extractedI18n10.zh).sort(), Object.keys(extractedI18n10.en).sort(), 'TASK-10 HUD I18N zh/en must be strictly symmetric');
       console.log('[verify] TASK-10 buffered burst gating, HUD E2E popover sync & streaming badge OK');
+    }
+
+    // 16. TASK-11: Hot-path optimizations (tokenizer, pricing 4-epoch cache, parser exitCode, sqlite-meta cache, HUD template, router cache/prefetch/warmup, insights click timer cleanup)
+    {
+      // 16a. tokenizer ASCII fast path, CJK charCodeAt loop & countLines
+      assert.equal(estimateTokens(''), 0);
+      assert.equal(estimateTokens('a'), 1);
+      assert.equal(estimateTokens('hello world 1234'), 4);
+      assert.equal(estimateTokens('你好世界'), Math.max(1, Math.round(4 / 1.5)));
+      assert.equal(estimateTokens('Hello 世界'), Math.max(1, Math.round(2 / 1.5 + 6 / 4)));
+      assert.equal(estimateTokens('こんにちは世界한국어'), Math.max(1, Math.round(10 / 1.5)));
+      assert.equal(countLines(''), 0);
+      assert.equal(countLines('single line'), 1);
+      assert.equal(countLines('a\nb\nc'), 3);
+      assert.equal(countLines('a\r\nb\r\n'), 3);
+
+      // 16b. pricing 4-epoch cutovers (2026-08-13 / 2026-12-01 / 2027-01-01) & cache hits
+      const f36E0 = resolveModelMeta('gemini-3.6-flash-high', { at: '2026-08-12T23:59:59Z' });
+      const f36E1a = resolveModelMeta('gemini-3.6-flash-high', { at: '2026-08-13T00:00:00Z' });
+      const f36E1b = resolveModelMeta('gemini-3.6-flash-high', { at: '2026-10-15T12:00:00Z' });
+      const f36E2 = resolveModelMeta('gemini-3.6-flash-high', { at: '2026-12-01T00:00:00Z' });
+      const f36E3 = resolveModelMeta('gemini-3.6-flash-high', { at: '2027-01-01T00:00:00Z' });
+      assert.equal(f36E0.inputPerM, 1.50);
+      assert.equal(f36E1a.inputPerM, 0.75);
+      assert.equal(f36E1a, f36E1b, 'same pricing epoch must hit MODEL_META_CACHES');
+      assert.equal(f36E2.inputPerM, 0.75);
+      assert.equal(f36E3.inputPerM, 1.50);
+      const carbE1 = resolveModelMeta('gemini-4-carbon-high', { at: '2026-11-30T23:59:59Z' });
+      const carbE2a = resolveModelMeta('gemini-4-carbon-high', { at: '2026-12-01T00:00:00Z' });
+      const carbE2b = resolveModelMeta('gemini-4-carbon-high', { at: '2026-12-15T00:00:00Z' });
+      assert.equal(carbE1.inputPerM, 2.00);
+      assert.equal(carbE2a.inputPerM, 4.00);
+      assert.equal(carbE2a, carbE2b, 'same carbon epoch must hit cache');
+
+      // 16c. parser parseToolResultContent last exitCode (stdout literal + tail exitCode, incl. lowercase)
+      const resExact = parseToolResultContent(
+        'Created At: 2026-12-10T00:00:00Z\nCompleted At: 2026-12-10T00:00:02Z\nstdout: Command exited with code 0\nCommand exited with code 2\n',
+        'DONE',
+        ''
+      );
+      assert.equal(resExact.exitCode, 2, 'must take trailing exit code 2 instead of stdout literal 0');
+      assert.equal(resExact.isError, true);
+      assert.equal(resExact.durationMs, 2000);
+
+      const resLowerTail = parseToolResultContent(
+        'stdout: Command exited with code 0\ncommand exited with code 2\n',
+        'DONE',
+        ''
+      );
+      assert.equal(resLowerTail.exitCode, 2, 'must take trailing lowercase exit code 2');
+      assert.equal(resLowerTail.isError, true);
+
+      const resAllLower = parseToolResultContent(
+        'stdout: command exited with code 0\ncommand exited with code 2\n',
+        'DONE',
+        ''
+      );
+      assert.equal(resAllLower.exitCode, 2, 'must take trailing exit code when all matches are lowercase');
+      assert.equal(resAllLower.isError, true);
+
+      // 16d. sqlite-meta corrupted DB failure must not poison 1s cache
+      const metaTmp = mkdtempSync(join(tmpdir(), 'agy-sqlite-meta-11-'));
+      const prevAgyMeta = process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+      try {
+        const dbFile = join(metaTmp, 'conversation_summaries.db');
+        writeFileSync(dbFile, 'CORRUPT_SQLITE_HEADER_DATA', 'utf8');
+        process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = metaTmp;
+        const badMap = await readConversationMetaMap();
+        assert.equal(badMap.size, 0, 'corrupted DB must return empty Map');
+
+        rmSync(dbFile, { force: true });
+        const goodDb = new DatabaseSync(dbFile);
+        goodDb.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, last_modified_time TEXT, workspace_uris TEXT, status TEXT, project_id TEXT, agent_name TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, last_user_input_time TEXT);');
+        goodDb.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+          'conv-meta-ok', 'Recovered Title', '', 2, '2026-12-10T00:00:00Z', 'file:///ws/demo', 'CASCADE_RUN_STATUS_IDLE', 'demo', '', '', 0, '2026-12-10T00:00:00Z'
+        );
+        goodDb.close();
+
+        const goodMap1 = await readConversationMetaMap();
+        assert.equal(goodMap1.size, 1, 'valid DB immediately after corrupted failure must not be blocked by cache');
+        assert.equal(goodMap1.get('conv-meta-ok')?.title, 'Recovered Title');
+        const goodMap2 = await readConversationMetaMap();
+        assert.equal(goodMap2, goodMap1, 'successful query must hit 1s TTL cache');
+      } finally {
+        if (prevAgyMeta === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+        else process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = prevAgyMeta;
+        rmSync(metaTmp, { recursive: true, force: true });
+      }
+
+      // 16e. native-hud-script multiple configs produce independent valid scripts
+      const hudScriptA = buildNativeHudScript({
+        version: '0.1.12-alpha',
+        config: { lang: 'zh', themeMode: 'dark', showContext: true, showSpeed: true, showGit: true },
+      });
+      const hudScriptB = buildNativeHudScript({
+        version: '0.1.12-beta',
+        config: { lang: 'en', themeMode: 'light', showContext: false, showSpeed: true, showGit: false },
+      });
+      assert.doesNotThrow(() => new vm.Script(hudScriptA));
+      assert.doesNotThrow(() => new vm.Script(hudScriptB));
+      assert.notEqual(hudScriptA, hudScriptB);
+      assert.ok(hudScriptA.includes('"0.1.12-alpha"') && hudScriptA.includes('"lang":"zh"') && hudScriptA.includes('"themeMode":"dark"'));
+      assert.ok(hudScriptB.includes('"0.1.12-beta"') && hudScriptB.includes('"lang":"en"') && hudScriptB.includes('"themeMode":"light"') && hudScriptB.includes('"showGit":false'));
+      assert.ok(!hudScriptA.includes('__AGY_HUD_VERSION__') && !hudScriptA.includes('__AGY_HUD_INIT_CFG__') && !hudScriptA.includes('__AGY_HUD_CSS__'));
+
+      // 16f. router sessionResponseCache (full + omitSessions=1 with out.json), warmRecentSession, GET /api/prefetch, serveStaticAsset Buffer cache & insights.js click clears prefetchTimer
+      const r11Tmp = mkdtempSync(join(tmpdir(), 'agy-task11-router-'));
+      const prevAgy11 = process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+      const prevData11 = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      let r11Server = null;
+      try {
+        const agyDir11 = join(r11Tmp, 'agy');
+        const brainDir11 = join(agyDir11, 'brain');
+        const dataDir11 = join(r11Tmp, 'data');
+        const conv11 = 'conv-task11-root';
+        const logDir11 = join(brainDir11, conv11, '.system_generated', 'logs');
+        mkdirSync(logDir11, { recursive: true });
+        mkdirSync(dataDir11, { recursive: true });
+        const ts11 = new Date().toISOString();
+        writeFileSync(
+          join(logDir11, 'transcript.jsonl'),
+          [
+            JSON.stringify({ step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: ts11, content: 'hello task 11' }),
+            JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: ts11, model: 'gemini-4-neon-high', input_tokens: 1000, cache_read_tokens: 500, output_tokens: 200, content: 'reply 11', tool_calls: [] }),
+          ].join('\n') + '\n',
+          'utf8'
+        );
+
+        process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = agyDir11;
+        process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = dataDir11;
+        const router11 = createRouter({ version: '0.1.12' });
+
+        // Single-flight warmRecentSession
+        const wp1 = router11.warmRecentSession();
+        const wp2 = router11.warmRecentSession();
+        assert.equal(wp1, wp2, 'concurrent warmRecentSession must share single-flight promise');
+        await wp1;
+
+        // sessionResponseCache full & omitSessions=1
+        const full1 = await router11.handleSession({ id: conv11 });
+        const full2 = await router11.handleSession({ id: conv11 });
+        assert.equal(full1, full2, 'handleSession full payload must hit sessionResponseCache');
+        assert.equal(typeof full1.json, 'string', 'cached full handleSession must carry pre-serialized out.json');
+        assert.equal(JSON.parse(full1.json).session.id, conv11);
+        assert.ok(full1.body.sessions.length >= 1);
+
+        const omit1 = await router11.handleSession({ id: conv11, omitSessions: '1' });
+        const omit2 = await router11.handleSession({ id: conv11, omitSessions: '1' });
+        assert.equal(omit1, omit2, 'handleSession omitSessions=1 must hit sessionResponseCache');
+        assert.notEqual(omit1, full1, 'omitSessions=1 and full must use distinct cache entries');
+        assert.equal(typeof omit1.json, 'string', 'cached omitSessions=1 must carry pre-serialized out.json');
+        assert.equal(JSON.parse(omit1.json).sessions.length, 0);
+
+        // serveStaticAsset cache hit with Buffer
+        const asset1 = router11.serveStaticAsset('/js/views/insights.js');
+        const asset2 = router11.serveStaticAsset('/js/views/insights.js');
+        assert.equal(asset1, asset2, 'serveStaticAsset must return cached entry');
+        assert.ok(Buffer.isBuffer(asset1._buf), 'cached static asset must include pre-encoded Buffer');
+        assert.equal(asset1._buf.toString('utf8'), asset1.body);
+
+        // GET /api/prefetch 200
+        r11Server = await startStandaloneServer(router11, { port: 0, host: '127.0.0.1' });
+        const prefetchRes = await fetch(`${r11Server.url}/api/prefetch?id=${encodeURIComponent(conv11)}&omitSessions=1`);
+        assert.equal(prefetchRes.status, 200);
+        assert.equal(prefetchRes.headers.get('cache-control'), 'no-store');
+        const prefetchJson = await prefetchRes.json();
+        assert.deepEqual(prefetchJson, { ok: true });
+
+        // insights.js click clears pending prefetchTimer
+        assert.ok(asset1.body.includes('pointerenter') && asset1.body.includes('pointerleave'), 'insights.js must bind pointerenter/pointerleave for prefetch');
+        const fakeListeners = new Map();
+        const fakeCard = {
+          getAttribute: (name) => (name === 'data-open-session' ? conv11 : ''),
+          addEventListener: (ev, fn) => fakeListeners.set(ev, fn),
+        };
+        const fakeContainer = {
+          innerHTML: '',
+          querySelector: () => null,
+          querySelectorAll: (sel) => (sel === '[data-open-session]' ? [fakeCard] : []),
+        };
+        let prefetchedCount = 0;
+        let openedId = '';
+        const mockWindow = {
+          AGY_CTX: {
+            i18n: {
+              t: (k) => k,
+              fmtTokens: (n) => String(n || 0),
+              fmtCompactCount: (n) => String(n || 0),
+              fmtCost: (n) => String(n || 0),
+              fmtPct: (n) => String(n || 0),
+              fmtDuration: (n) => String(n || 0),
+              fmtRelativeTime: () => '',
+              escHtml: (s) => String(s ?? ''),
+              getLang: () => 'zh',
+            },
+            charts: {
+              renderCompositionBarHtml: () => '',
+              renderSevenDayChart: () => {},
+              renderHeatmap56: () => {},
+              renderDshDonut: () => {},
+            },
+          },
+        };
+        const vmCtx = vm.createContext({
+          window: mockWindow,
+          document: { body: { getAttribute: () => '0.1.12' }, createElement: () => ({ innerHTML: '' }) },
+          setTimeout,
+          clearTimeout,
+        });
+        vm.runInContext(asset1.body, vmCtx);
+        mockWindow.AGY_CTX.views.insights.render(
+          fakeContainer,
+          { kpi: {}, timing: {}, composition: {}, rankings: {}, sessions: [{ id: conv11, title: 'T', workspaceName: 'W' }], workspaces: [] },
+          { range: '30d' },
+          {
+            onPrefetchSession: () => { prefetchedCount++; },
+            onOpenSession: (id) => { openedId = id; },
+          }
+        );
+        fakeListeners.get('pointerenter')();
+        fakeListeners.get('click')();
+        await new Promise((r) => setTimeout(r, 180));
+        assert.equal(openedId, conv11, 'click on session card must invoke onOpenSession');
+        assert.equal(prefetchedCount, 0, 'click must clear prefetchTimer so debounced prefetch does not fire');
+      } finally {
+        if (r11Server) await r11Server.close();
+        if (prevAgy11 === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+        else process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = prevAgy11;
+        if (prevData11 === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+        else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevData11;
+        rmSync(r11Tmp, { recursive: true, force: true });
+      }
+
+      console.log('[verify] TASK-11 hot-path optimizations, caches, prefetch & warmup OK');
     }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');

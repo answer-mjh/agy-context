@@ -49,6 +49,11 @@ export const STATIC_WEB_PATHS = [
   '/js/main.js',
 ];
 
+const STATIC_WEB_PATH_SET = new Set(STATIC_WEB_PATHS);
+const SESSION_RESPONSE_CACHE_MAX = 6;
+const WARM_CONV_TTL_MS = 10_000;
+const WARM_CONV_MAX = 32;
+
 function computeEtag(payload) {
   const hash = createHash('sha256').update(JSON.stringify(payload)).digest('hex').slice(0, 20);
   return `"${hash}"`;
@@ -69,6 +74,10 @@ export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOp
   const detailStore = new SessionDetailStore();
   const fleetStore = new FleetStore(projectionStore, detailStore);
   const htmlTemplateCache = new Map();
+  const staticAssetCache = new Map();
+  const sessionResponseCache = new Map();
+  const warmConvMap = new Map();
+  let warmPromise = null;
   const updater = createUpdater({ currentVersion: version, pluginRoot });
   const nativeHudHost = createNativeHudHost({
     version,
@@ -87,8 +96,8 @@ export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOp
   });
 
   function renderHtml(viewMode) {
-    let template = htmlTemplateCache.get(viewMode);
-    if (!template) {
+    let entry = htmlTemplateCache.get(viewMode);
+    if (!entry) {
       const htmlPath = join(WEB_ROOT, 'index.html');
       const rawHtml = readFileSync(htmlPath, 'utf8');
       const cssFiles = STATIC_WEB_PATHS.filter(rel => rel.endsWith('.css'));
@@ -99,21 +108,39 @@ export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOp
       const jsParts = jsFiles.map(rel =>
         `/* ${rel} */\n` + readFileSync(resolve(WEB_ROOT, `.${rel}`), 'utf8').replace(/<\/script/gi, '<\\/script')
       );
-      template = rawHtml
+      const template = rawHtml
         .replace('__INLINE_CSS__', () => cssParts.join('\n'))
         .replace('__INLINE_JS__', () => jsParts.join('\n;\n'))
         .replace(/__AGY_VIEW_MODE__/g, viewMode)
         .replace(/__AGY_VERSION__/g, version);
-      htmlTemplateCache.set(viewMode, template);
+      const themeToken = '__AGY_INIT_THEME__';
+      const prefsToken = '=__AGY_INIT_PREFS__;';
+      const themeIdx = template.indexOf(themeToken);
+      const prefsIdx = template.indexOf(prefsToken);
+      if (themeIdx >= 0 && prefsIdx > themeIdx) {
+        entry = {
+          parts: [
+            template.slice(0, themeIdx),
+            template.slice(themeIdx + themeToken.length, prefsIdx),
+            template.slice(prefsIdx + prefsToken.length),
+          ],
+          template,
+        };
+      } else {
+        entry = { parts: null, template };
+      }
+      htmlTemplateCache.set(viewMode, entry);
     }
     const prefs = loadPrefs();
     const initTheme = (prefs.themeMode === 'light' || prefs.themeMode === 'dark' || prefs.themeMode === 'hc')
       ? prefs.themeMode
       : 'dark';
     const prefsJson = JSON.stringify(prefs).replace(/</g, '\\u003c');
-    const html = template
-      .replace('__AGY_INIT_THEME__', () => initTheme)
-      .replace('=__AGY_INIT_PREFS__;', () => `=${prefsJson};`);
+    const html = entry.parts
+      ? `${entry.parts[0]}${initTheme}${entry.parts[1]}=${prefsJson};${entry.parts[2]}`
+      : entry.template
+          .replace('__AGY_INIT_THEME__', () => initTheme)
+          .replace('=__AGY_INIT_PREFS__;', () => `=${prefsJson};`);
     return {
       status: 200,
       contentType: 'text/html; charset=utf-8',
@@ -123,20 +150,26 @@ export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOp
   }
 
   function serveStaticAsset(reqPath) {
-    if (!STATIC_WEB_PATHS.includes(reqPath)) {
+    if (!STATIC_WEB_PATH_SET.has(reqPath)) {
       return { status: 404, contentType: 'text/plain; charset=utf-8', body: 'Not Found' };
     }
+    const cached = staticAssetCache.get(reqPath);
+    if (cached) return cached;
     const target = resolve(WEB_ROOT, `.${reqPath}`);
     if (!isPathInside(WEB_ROOT, target) || !existsSync(target)) {
       return { status: 404, contentType: 'text/plain; charset=utf-8', body: 'Not Found' };
     }
     const ext = extname(target).toLowerCase();
-    return {
+    const body = readFileSync(target, 'utf8');
+    const asset = {
       status: 200,
       contentType: MIME_BY_EXT[ext] || 'application/octet-stream',
-      body: readFileSync(target, 'utf8'),
+      body,
+      _buf: Buffer.from(body, 'utf8'),
       headers: { 'Cache-Control': 'no-cache' },
     };
+    staticAssetCache.set(reqPath, asset);
+    return asset;
   }
 
   async function handleHealth() {
@@ -263,16 +296,110 @@ export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOp
       };
     }
 
+    const canCache = !force && !q.rev && !q.step;
+    let cacheKey = '';
+    if (canCache) {
+      const omit = q.omitSessions === '1' ? '1' : '0';
+      const fleetJson = JSON.stringify(fleetSummary || null);
+      const metaSig = omit === '1'
+        ? `${meta?.title || ''}:${meta?.workspaceName || ''}:${meta?.lastMs || 0}`
+        : sessionOptions.map(s => `${s.id}:${s.title}:${s.lastMs}:${s.billableTokens}:${s.windowUsagePct}`).join(',');
+      cacheKey = `${convId}|${rev}|${omit}|${fleetJson}|${metaSig}`;
+      const cached = sessionResponseCache.get(cacheKey);
+      if (cached) return cached;
+    }
+
+    const body = {
+      empty: false,
+      rev,
+      sessions: sessionOptions,
+      fleet: fleetSummary,
+      session: overview,
+    };
+    const result = {
+      status: 200,
+      body,
+      headers: { 'Cache-Control': 'no-cache' },
+    };
+    if (canCache) {
+      result.json = JSON.stringify(body);
+      if (sessionResponseCache.size >= SESSION_RESPONSE_CACHE_MAX) {
+        const oldestKey = sessionResponseCache.keys().next().value;
+        sessionResponseCache.delete(oldestKey);
+      }
+      sessionResponseCache.set(cacheKey, result);
+    }
+    return result;
+  }
+
+  function warmConversation(convId, { omitSessions = false } = {}) {
+    const cleanId = typeof convId === 'string' ? convId.trim() : '';
+    if (!cleanId) return;
+    const omit = omitSessions ? '1' : '0';
+    const key = `${cleanId}|${omit}`;
+    const now = Date.now();
+    const prevTs = warmConvMap.get(key);
+    if (prevTs && now - prevTs < WARM_CONV_TTL_MS) {
+      return;
+    }
+    if (warmConvMap.has(key)) {
+      warmConvMap.delete(key);
+    } else if (warmConvMap.size >= WARM_CONV_MAX) {
+      for (const [k, ts] of warmConvMap) {
+        if (now - ts >= WARM_CONV_TTL_MS) {
+          warmConvMap.delete(k);
+        }
+      }
+      while (warmConvMap.size >= WARM_CONV_MAX) {
+        const oldestKey = warmConvMap.keys().next().value;
+        warmConvMap.delete(oldestKey);
+      }
+    }
+    warmConvMap.set(key, now);
+    setImmediate(() => {
+      const query = omit === '1' ? { id: cleanId, omitSessions: '1' } : { id: cleanId };
+      void handleSession(query).catch(() => {});
+    });
+  }
+
+  function warmRecentSession() {
+    if (warmPromise) return warmPromise;
+    const run = (async () => {
+      try {
+        const sessions = await projectionStore.listSessions();
+        await projectionStore.getInsights({ range: '30d' }).catch(() => null);
+        const latestRoot = sessions.find(
+          s => !(s.isSubagent || s.parentConversationId || (s.nestingDepth || 0) > 0)
+        ) || null;
+        if (latestRoot?.id) {
+          await detailStore.load(latestRoot.id, latestRoot).catch(() => null);
+          await detailStore.getOverview(latestRoot.id, latestRoot).catch(() => null);
+          await detailStore.getStepBrowser(latestRoot.id, latestRoot).catch(() => null);
+          await handleSession({ id: latestRoot.id }).catch(() => null);
+        }
+      } catch {
+        // Warmup must never block or fail startup
+      }
+    })().finally(() => {
+      if (warmPromise === run) {
+        warmPromise = null;
+      }
+    });
+    warmPromise = run;
+    return run;
+  }
+
+  function handlePrefetch(rawQuery) {
+    const q = normalizeQuery(rawQuery);
+    const convId = (q.id || '').trim();
+    const omitSessions = q.omitSessions === '1' || q.omitSessions === 'true';
+    if (convId) {
+      warmConversation(convId, { omitSessions });
+    }
     return {
       status: 200,
-      body: {
-        empty: false,
-        rev,
-        sessions: sessionOptions,
-        fleet: fleetSummary,
-        session: overview,
-      },
-      headers: { 'Cache-Control': 'no-cache' },
+      body: { ok: true },
+      headers: { 'Cache-Control': 'no-store' },
     };
   }
 
@@ -413,6 +540,9 @@ export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOp
     const q = normalizeQuery(rawQuery);
     const force = q.force === '1' || q.force === 'true';
     const convId = (q.id || '').trim();
+    if (convId) {
+      warmConversation(convId, { omitSessions: true });
+    }
     const snap = await buildHudSnapshot({
       conversationId: convId,
       projectionStore,
@@ -498,6 +628,8 @@ export function createRouter({ version = PLUGIN_VERSION, pluginRoot, nativeHudOp
     handleHealth,
     handleInsights,
     handleSession,
+    handlePrefetch,
+    warmRecentSession,
     handleFleet,
     handleStep,
     handleAttachment,
@@ -546,10 +678,10 @@ export async function startStandaloneServer(router, { port = 17846, host = '127.
         return;
       }
 
-      if (STATIC_WEB_PATHS.includes(pathname)) {
+      if (STATIC_WEB_PATH_SET.has(pathname)) {
         const out = router.serveStaticAsset(pathname);
         res.writeHead(out.status, { 'Content-Type': out.contentType, ...(out.headers || {}) });
-        res.end(out.body);
+        res.end(out._buf || out.body);
         return;
       }
 
@@ -569,6 +701,13 @@ export async function startStandaloneServer(router, { port = 17846, host = '127.
 
       if (pathname === '/api/session') {
         const out = await router.handleSession(query);
+        res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', ...(out.headers || {}) });
+        res.end(out.json ?? JSON.stringify(out.body));
+        return;
+      }
+
+      if (pathname === '/api/prefetch' && req.method === 'GET') {
+        const out = router.handlePrefetch(query);
         res.writeHead(out.status, { 'Content-Type': 'application/json; charset=utf-8', ...(out.headers || {}) });
         res.end(JSON.stringify(out.body));
         return;

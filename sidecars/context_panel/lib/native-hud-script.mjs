@@ -4,8 +4,11 @@ import { PLUGIN_VERSION } from './env.mjs';
 const INJECT_JS_URL = new URL('./hud/inject.js', import.meta.url);
 const INJECT_CSS_URL = new URL('./hud/inject.css', import.meta.url);
 
-let templateJsCache = null;
-let compactCssCache = null;
+const VERSION_TOKEN = '__AGY_HUD_VERSION__';
+const INIT_CFG_TOKEN = '__AGY_HUD_INIT_CFG__';
+const CSS_TOKEN = '__AGY_HUD_CSS__';
+
+let assembledTemplateCache = null;
 
 function toSafeLiteral(value) {
   return JSON.stringify(value)
@@ -26,18 +29,39 @@ function compactHudCss(rawCss) {
     .trim();
 }
 
-function getTemplateJs() {
-  if (templateJsCache === null) {
-    templateJsCache = readFileSync(INJECT_JS_URL, 'utf8');
+function getAssembledTemplate() {
+  if (assembledTemplateCache !== null) {
+    return assembledTemplateCache;
   }
-  return templateJsCache;
-}
 
-function getCompactCss() {
-  if (compactCssCache === null) {
-    compactCssCache = compactHudCss(readFileSync(INJECT_CSS_URL, 'utf8'));
+  const rawJs = readFileSync(INJECT_JS_URL, 'utf8');
+  const cssLiteral = toSafeLiteral(compactHudCss(readFileSync(INJECT_CSS_URL, 'utf8')));
+  const cssIdx = rawJs.indexOf(CSS_TOKEN);
+  const withCss = cssIdx >= 0
+    ? rawJs.slice(0, cssIdx) + cssLiteral + rawJs.slice(cssIdx + CSS_TOKEN.length)
+    : rawJs;
+
+  const versionIdx = withCss.indexOf(VERSION_TOKEN);
+  const cfgIdx = withCss.indexOf(INIT_CFG_TOKEN);
+  if (versionIdx >= 0 && cfgIdx > versionIdx) {
+    assembledTemplateCache = {
+      parts: [
+        withCss.slice(0, versionIdx),
+        withCss.slice(versionIdx + VERSION_TOKEN.length, cfgIdx),
+        withCss.slice(cfgIdx + INIT_CFG_TOKEN.length),
+      ],
+      rawJs,
+      cssLiteral,
+    };
+  } else {
+    assembledTemplateCache = {
+      parts: null,
+      rawJs,
+      cssLiteral,
+    };
   }
-  return compactCssCache;
+
+  return assembledTemplateCache;
 }
 
 export function buildNativeHudScript({ version = PLUGIN_VERSION, config = {} } = {}) {
@@ -49,8 +73,16 @@ export function buildNativeHudScript({ version = PLUGIN_VERSION, config = {} } =
     showGit: config?.showGit !== false,
   };
 
-  return getTemplateJs()
-    .replace('__AGY_HUD_VERSION__', () => toSafeLiteral(String(version || PLUGIN_VERSION)))
-    .replace('__AGY_HUD_INIT_CFG__', () => toSafeLiteral(initCfg))
-    .replace('__AGY_HUD_CSS__', () => toSafeLiteral(getCompactCss()));
+  const versionLit = toSafeLiteral(String(version || PLUGIN_VERSION));
+  const cfgLit = toSafeLiteral(initCfg);
+  const tpl = getAssembledTemplate();
+
+  if (tpl.parts) {
+    return tpl.parts[0] + versionLit + tpl.parts[1] + cfgLit + tpl.parts[2];
+  }
+
+  return tpl.rawJs
+    .replace(VERSION_TOKEN, () => versionLit)
+    .replace(INIT_CFG_TOKEN, () => cfgLit)
+    .replace(CSS_TOKEN, () => tpl.cssLiteral);
 }

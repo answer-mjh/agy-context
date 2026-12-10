@@ -60,8 +60,58 @@ function readLocalOrchestratorConfigFallback() {
 
 function truncate(str, maxLen = 120) {
   if (!str || typeof str !== 'string') return '';
-  const single = str.replace(/\s+/g, ' ').trim();
-  return single.length > maxLen ? `${single.slice(0, maxLen - 1)}…` : single;
+  if (maxLen <= 0) return '';
+  let out = '';
+  let pendingSpace = false;
+  let started = false;
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i);
+    const isSpace =
+      code === 32 ||
+      code === 9 ||
+      code === 10 ||
+      code === 13 ||
+      code === 11 ||
+      code === 12 ||
+      code === 160 ||
+      (code >= 0x2000 && code <= 0x200a) ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x202f ||
+      code === 0x205f ||
+      code === 0x3000 ||
+      code === 0xfeff;
+    if (isSpace) {
+      if (started) pendingSpace = true;
+      continue;
+    }
+    if (pendingSpace) {
+      if (out.length >= maxLen) {
+        return `${out.slice(0, maxLen - 1)}…`;
+      }
+      out += ' ';
+      pendingSpace = false;
+    }
+    if (out.length >= maxLen) {
+      return `${out.slice(0, maxLen - 1)}…`;
+    }
+    out += str[i];
+    started = true;
+  }
+  return out;
+}
+
+function readFileSizeSafe(uri, cache) {
+  if (!uri) return 0;
+  if (cache && cache.has(uri)) return cache.get(uri);
+  let size = 0;
+  try {
+    size = statSync(uri).size;
+  } catch {
+    size = 0;
+  }
+  if (cache) cache.set(uri, size);
+  return size;
 }
 
 function officialSectionCategory(section) {
@@ -144,6 +194,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
   const events = [];
   const allFileOps = [];
   const allCommands = [];
+  const mediaSizeCache = new Map();
 
   const plannerSteps = steps.filter(step => step.type === 'PLANNER_RESPONSE');
   const lastPlannerStepIndex = plannerSteps.length > 0
@@ -257,12 +308,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
       if (Array.isArray(s.media) && s.media.length > 0) {
         for (const m of s.media) {
           const uri = localPathFromUri(m?.uri);
-          let fileSize = 0;
-          try {
-            if (uri && existsSync(uri)) fileSize = statSync(uri).size;
-          } catch {
-            // ignore
-          }
+          const fileSize = readFileSizeSafe(uri, mediaSizeCache);
           const mime = String(m?.mime_type || 'application/octet-stream');
           const fname = basename(uri.replace(/\\/g, '/')) || 'attachment';
           const ext = extname(fname).toLowerCase();
@@ -790,12 +836,7 @@ export function analyzeSession(convId, parsed, meta, official = null) {
         cum.media += s.mediaTokensEst || 0;
         for (const m of s.media) {
           const uri = localPathFromUri(m?.uri);
-          let fileSize = 0;
-          try {
-            if (uri && existsSync(uri)) fileSize = statSync(uri).size;
-          } catch {
-            // ignore
-          }
+          const fileSize = readFileSizeSafe(uri, mediaSizeCache);
           const mime = String(m?.mime_type || 'application/octet-stream');
           const ext = extname(uri || '').toLowerCase();
           const mTok = mime.startsWith('image/')
@@ -2018,9 +2059,16 @@ export class SessionDetailStore {
       selectedSeq >= 0 && selectedSeq < steps.length
         ? selectedSeq
         : steps.length - 1;
+    const cacheKey = String(activeSeq);
+    if (!session._overviewCache) {
+      session._overviewCache = new Map();
+    }
+    const cachedOverview = session._overviewCache.get(cacheKey);
+    if (cachedOverview) return cachedOverview;
+
     const rev = `${session.mtimeMs}:${session.size}:${activeSeq}:${session.stats.context.requests}:${session.currentContext.actual?.totalPromptTokens || 0}:${session.currentContext.composition?.total || 0}`;
 
-    return {
+    const overview = {
       id: session.id,
       rev,
       isFullTranscript: session.isFullTranscript,
@@ -2076,6 +2124,8 @@ export class SessionDetailStore {
       fileActivity: summarizeFileActivity(session.allFileOps, activeSeq),
       commands: summarizeCommands(session.allCommands),
     };
+    session._overviewCache.set(cacheKey, overview);
+    return overview;
   }
 
   async getStepBrowser(convId, meta, seqParam = -1, baseline = 'prev_turn', options = {}) {
@@ -2089,6 +2139,15 @@ export class SessionDetailStore {
       ? seqParam < 0
       : (seqParam < 0 || seqParam >= steps.length - 1);
     const targetSeq = steps.length > 0 ? (isLatest ? steps.length - 1 : seqParam) : -1;
+    const canCache = !itemIdParam && !searchQ;
+    const browserCacheKey = `${targetSeq}|${baseline}|${itemIdParam}|${searchQ}`;
+    if (canCache) {
+      if (!session._stepBrowserCache) {
+        session._stepBrowserCache = new Map();
+      }
+      const cachedBrowser = session._stepBrowserCache.get(browserCacheKey);
+      if (cachedBrowser) return cachedBrowser;
+    }
     const snap = targetSeq >= 0 ? steps[targetSeq] : null;
     const officialFull = isLatest ? session._officialFull : null;
     const hasOfficialFixed = Boolean(officialFull?.hasBreakdown);
@@ -2395,7 +2454,7 @@ export class SessionDetailStore {
       : dnaRibbon;
     const rev = `${session.mtimeMs}:${session.size}:${targetSeq}:${baseline}:${isPostCompactLatest ? 1 : 0}:${officialFull?.usedTokens || 0}`;
 
-    return {
+    const result = {
       id: convId,
       rev,
       seq: targetSeq,
@@ -2435,6 +2494,14 @@ export class SessionDetailStore {
         })),
       },
     };
+    if (canCache) {
+      if (session._stepBrowserCache.size >= 4) {
+        const oldestKey = session._stepBrowserCache.keys().next().value;
+        session._stepBrowserCache.delete(oldestKey);
+      }
+      session._stepBrowserCache.set(browserCacheKey, result);
+    }
+    return result;
   }
 
   /**

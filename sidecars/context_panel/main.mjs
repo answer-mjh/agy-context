@@ -78,7 +78,7 @@ async function startSidecarMode(router) {
   }
 
   const jsonResp = (out) =>
-    new Response(JSON.stringify(out.body), {
+    new Response(out.json ?? JSON.stringify(out.body), {
       contentType: 'application/json; charset=utf-8',
       status: out.status,
       headers: out.headers,
@@ -87,6 +87,7 @@ async function startSidecarMode(router) {
   app.api('/api/health', async () => jsonResp(await router.handleHealth()), 'GET');
   app.api('/api/insights', async (data) => jsonResp(await router.handleInsights(data)), 'GET');
   app.api('/api/session', async (data) => jsonResp(await router.handleSession(data)), 'GET');
+  app.api('/api/prefetch', async (data) => jsonResp(router.handlePrefetch(data)), 'GET');
   app.api('/api/fleet', async (data) => jsonResp(await router.handleFleet(data)), 'GET');
   app.api('/api/step', async (data) => jsonResp(await router.handleStep(data)), 'GET');
   app.api('/api/hud', async (data) => jsonResp(await router.handleHud(data)), 'GET');
@@ -119,6 +120,9 @@ async function startSidecarMode(router) {
 
   router.startNativeHud();
   router.scheduleAutoUpdateCheck();
+  setImmediate(() => {
+    void router.warmRecentSession().catch(() => {});
+  });
   await app.run();
 }
 
@@ -138,6 +142,9 @@ async function main() {
   } else {
     const port = standalonePort !== null ? standalonePort : 17846;
     const handle = await startStandaloneServer(router, { port, host: '127.0.0.1' });
+    setImmediate(() => {
+      void router.warmRecentSession().catch(() => {});
+    });
     if (printUrl) {
       process.stdout.write(`${handle.url}\n`);
     } else {

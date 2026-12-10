@@ -701,7 +701,7 @@ export class ProjectionStore {
       return this.cache.conversations;
     }
 
-    const metaMap = await readConversationMetaMap();
+    const metaMap = await readConversationMetaMap({ force });
     const seenIds = new Set();
     let dirty = false;
 

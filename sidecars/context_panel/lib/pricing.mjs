@@ -444,22 +444,17 @@ function buildLabels(baseLabel, effort, overrideEn, overrideZh) {
   return { labelEn: baseLabel, labelZh: baseLabel };
 }
 
-/**
- * Resolve canonical identity, localized En/Zh labels, quota pool, context limit,
- * and effective pricing (honoring historical effective-date cutovers via `options.at`).
- */
-export function resolveModelMeta(modelId, options = {}) {
-  const id = typeof modelId === 'string' ? modelId.trim() : '';
-  const atMs = resolveAtMs(options?.at);
-  if (!id) {
-    return {
-      ...DEFAULT_SPEC,
-      id: 'unknown',
-      canonicalKey: 'unknown',
-      effort: '',
-    };
-  }
+const MODEL_META_CACHE_MAX = 512;
+const MODEL_META_CACHES = [new Map(), new Map(), new Map(), new Map()];
 
+function resolvePricingEpoch(atMs) {
+  if (atMs < FLASH36_PROMO_START) return 0;
+  if (atMs < CARBON_RATE_CHANGE) return 1;
+  if (atMs < FLASH_RATE_CHANGE) return 2;
+  return 3;
+}
+
+function computeModelMeta(id, atMs) {
   const upper = id.toUpperCase();
   let catalogId = CATALOG_MODELS[upper] ? upper : '';
   let slug = normalizeLookupSlug(id);
@@ -538,6 +533,35 @@ export function resolveModelMeta(modelId, options = {}) {
     labelZh: id,
     quotaPool: fallbackPool,
   };
+}
+
+/**
+ * Resolve canonical identity, localized En/Zh labels, quota pool, context limit,
+ * and effective pricing (honoring historical effective-date cutovers via `options.at`).
+ */
+export function resolveModelMeta(modelId, options = {}) {
+  const id = typeof modelId === 'string' ? modelId.trim() : '';
+  const atMs = resolveAtMs(options?.at);
+  if (!id) {
+    return {
+      ...DEFAULT_SPEC,
+      id: 'unknown',
+      canonicalKey: 'unknown',
+      effort: '',
+    };
+  }
+
+  const cache = MODEL_META_CACHES[resolvePricingEpoch(atMs)];
+  const cached = cache.get(id);
+  if (cached) return cached;
+
+  const meta = computeModelMeta(id, atMs);
+  if (cache.size >= MODEL_META_CACHE_MAX) {
+    const oldestKey = cache.keys().next().value;
+    cache.delete(oldestKey);
+  }
+  cache.set(id, meta);
+  return meta;
 }
 
 export function getModelSpec(modelId, options = {}) {

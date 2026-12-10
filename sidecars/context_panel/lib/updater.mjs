@@ -302,6 +302,7 @@ const CRC_TABLE = (() => {
 })();
 
 function crc32(buffer) {
+  if (typeof zlib.crc32 === 'function') return zlib.crc32(buffer) >>> 0;
   let value = 0xffffffff;
   for (let i = 0; i < buffer.length; i++) {
     value = CRC_TABLE[(value ^ buffer[i]) & 0xff] ^ (value >>> 8);

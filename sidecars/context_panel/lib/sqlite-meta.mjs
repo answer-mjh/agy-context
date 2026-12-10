@@ -1,8 +1,11 @@
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { resolveSummariesDbPath } from './env.mjs';
 
+const META_CACHE_TTL_MS = 1000;
+
 let sqliteModulePromise = null;
+let metaCache = null;
 
 async function loadNodeSqlite() {
   if (!sqliteModulePromise) {
@@ -57,12 +60,25 @@ function parseWorkspaceLabel(workspaceUris, projectId) {
 /**
  * Read conversation metadata from conversation_summaries.db in read-only mode.
  * Gracefully degrades to an empty map if SQLite is unavailable or locked.
+ * Caches successful queries for 1s keyed by dbPath + mtimeMs + size;
+ * query failures are never cached.
  */
-export async function readConversationMetaMap() {
+export async function readConversationMetaMap(options = {}) {
+  const force = Boolean(options?.force);
   const map = new Map();
   const dbPath = resolveSummariesDbPath();
-  if (!existsSync(dbPath)) {
+
+  let st;
+  try {
+    st = statSync(dbPath);
+  } catch {
     return map;
+  }
+
+  const cacheKey = `${dbPath}|${st.mtimeMs}|${st.size}`;
+  const now = Date.now();
+  if (!force && metaCache && metaCache.key === cacheKey && now < metaCache.expiresAt) {
+    return metaCache.map;
   }
 
   const sqlite = await loadNodeSqlite();
@@ -71,6 +87,7 @@ export async function readConversationMetaMap() {
   }
 
   let db = null;
+  let queryOk = false;
   try {
     db = new sqlite.DatabaseSync(dbPath, { readOnly: true });
     const stmt = db.prepare(`
@@ -110,14 +127,24 @@ export async function readConversationMetaMap() {
         lastUserInputTime: String(row.last_user_input_time || ''),
       });
     }
+    queryOk = true;
   } catch {
     // Graceful fallback: caller will derive titles/timestamps from transcript files
+    return new Map();
   } finally {
     try {
       db?.close();
     } catch {
       // ignore close errors
     }
+  }
+
+  if (queryOk) {
+    metaCache = {
+      key: cacheKey,
+      expiresAt: Date.now() + META_CACHE_TTL_MS,
+      map,
+    };
   }
 
   return map;

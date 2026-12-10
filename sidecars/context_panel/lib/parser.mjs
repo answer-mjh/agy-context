@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { basename, extname } from 'node:path';
 import { formatLocalDateKey, toMillis } from './env.mjs';
 import { estimateStepCost, getModelSpec } from './pricing.mjs';
@@ -39,24 +39,39 @@ export function parseToolResultContent(rawContent, status, explicitError) {
   const raw = typeof rawContent === 'string' ? rawContent : '';
   let createdAtMs = 0;
   let completedAtMs = 0;
-  const createdMatch = raw.match(/Created At:\s*([^\r\n]+)/);
-  const completedMatch = raw.match(/Completed At:\s*([^\r\n]+)/);
+  const head = raw.length > 4096 ? raw.slice(0, 4096) : raw;
+  const createdMatch = head.match(/Created At:\s*([^\r\n]+)/);
+  const completedMatch = head.match(/Completed At:\s*([^\r\n]+)/);
   if (createdMatch) createdAtMs = toMillis(createdMatch[1].trim());
   if (completedMatch) completedAtMs = toMillis(completedMatch[1].trim());
   const durationMs =
     createdAtMs > 0 && completedAtMs >= createdAtMs ? completedAtMs - createdAtMs : 0;
 
   let exitCode = null;
-  const exitMatch = raw.match(/Command exited with code\s+(-?\d+)/i);
-  if (exitMatch) {
-    exitCode = Number(exitMatch[1]);
+  const exactIdx = raw.lastIndexOf('Command exited with code');
+  const exitRe = /Command exited with code\s+(-?\d+)/gi;
+  if (exactIdx >= 0) {
+    exitRe.lastIndex = exactIdx;
+    let m;
+    while ((m = exitRe.exec(raw)) !== null) {
+      exitCode = Number(m[1]);
+    }
+  }
+  if (exitCode === null) {
+    exitRe.lastIndex = 0;
+    let m;
+    while ((m = exitRe.exec(raw)) !== null) {
+      exitCode = Number(m[1]);
+    }
   }
 
+  const hasErrorMarker =
+    raw.includes('Error:') || raw.includes('Tool execution was canceled');
   const isError =
     Boolean(explicitError) ||
     status === 'ERROR' ||
     (exitCode !== null && exitCode !== 0) ||
-    /^\s*(Error:|Tool execution was canceled)/m.test(raw);
+    (hasErrorMarker && /^\s*(Error:|Tool execution was canceled)/m.test(raw));
 
   // Strip repeated Created At / Completed At headers for cleaner preview
   const cleanedBody = raw
@@ -233,24 +248,22 @@ function approximateLineDiff(oldText, newText) {
  */
 export function parseTranscriptFile(filePath, options = {}) {
   const { keepFullText = false } = options;
-  if (!existsSync(filePath)) {
-    return null;
-  }
 
   let stat;
+  let rawText;
   try {
     stat = statSync(filePath);
+    rawText = readFileSync(filePath, 'utf8');
   } catch {
     return null;
   }
 
-  const rawText = readFileSync(filePath, 'utf8');
-  const lines = rawText.split(/\r?\n/);
+  const lines = rawText.split('\n');
   const steps = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
+    const line = lines[i];
+    if (!line || line === '\r') continue;
     try {
       const obj = JSON.parse(line);
       steps.push(obj);
@@ -264,6 +277,7 @@ export function parseTranscriptFile(filePath, options = {}) {
   let currentUserSnippet = '';
   let lastModel = '';
   let pendingToolCalls = [];
+  let pendingToolCallIdx = 0;
   let pendingCallStepIdx = -1;
 
   for (let i = 0; i < steps.length; i++) {
@@ -279,10 +293,12 @@ export function parseTranscriptFile(filePath, options = {}) {
     if (type === 'USER_INPUT') {
       turnIndex++;
       pendingToolCalls = [];
+      pendingToolCallIdx = 0;
       const parsed = parseUserInputContent(s.content || '');
       currentUserSnippet = parsed.cleanText.replace(/\s+/g, ' ').slice(0, 140);
       const media = Array.isArray(s.media) ? s.media : [];
-      const tokensEst = estimateTokens(parsed.rawText) + estimateMediaTokens(media);
+      const mediaTokensEst = estimateMediaTokens(media);
+      const tokensEst = estimateTokens(parsed.rawText) + mediaTokensEst;
 
       normalizedSteps.push({
         stepIndex,
@@ -298,7 +314,7 @@ export function parseTranscriptFile(filePath, options = {}) {
         settingsChange: parsed.settingsChange,
         media,
         tokensEst,
-        mediaTokensEst: estimateMediaTokens(media),
+        mediaTokensEst,
       });
       continue;
     }
@@ -336,7 +352,8 @@ export function parseTranscriptFile(filePath, options = {}) {
       const toolCallTokensEst = toolCalls.reduce((acc, tc) => acc + tc.argsTokensEst, 0);
 
       // Prepare queue to pair subsequent GENERIC steps with these tool calls
-      pendingToolCalls = toolCalls.slice();
+      pendingToolCalls = toolCalls;
+      pendingToolCallIdx = 0;
       pendingCallStepIdx = stepIndex;
 
       normalizedSteps.push({
@@ -376,7 +393,10 @@ export function parseTranscriptFile(filePath, options = {}) {
     }
 
     if (type === 'GENERIC') {
-      const pairedCall = pendingToolCalls.length > 0 ? pendingToolCalls.shift() : null;
+      const pairedCall =
+        pendingToolCallIdx < pendingToolCalls.length
+          ? pendingToolCalls[pendingToolCallIdx++]
+          : null;
       const parsedResult = parseToolResultContent(s.content || '', status, s.error);
       const media = Array.isArray(s.media) ? s.media : [];
       const tokensEst = estimateTokens(s.content || '');
@@ -446,6 +466,7 @@ export function parseTranscriptFile(filePath, options = {}) {
       const model = String(s.model || lastModel || '');
       if (model) lastModel = model;
       pendingToolCalls = [];
+      pendingToolCallIdx = 0;
       pendingCallStepIdx = -1;
 
       const inputTokens = Math.max(0, Number(s.input_tokens) || 0);

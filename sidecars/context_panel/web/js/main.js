@@ -390,6 +390,13 @@
       onOpenSession: (convId) => {
         openContextFor(convId);
       },
+      onPrefetchSession: (convId) => {
+        const cleanId = typeof convId === 'string' ? convId.trim() : '';
+        if (!cleanId) return;
+        void AGY.bridge.apiFetch(
+          `/api/prefetch${qs({ id: cleanId, omitSessions: isAuxPane ? 1 : '' })}`
+        ).catch(() => {});
+      },
     };
   }
 
