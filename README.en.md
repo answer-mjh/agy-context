@@ -106,6 +106,10 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 
 ## Changelog
 
+### v0.1.13
+- **End-to-end backend hot-path & parsing optimizations**: added `CJK_TEST_RE` ASCII fast path and `indexOf('\n')` line counting in `tokenizer.mjs`; 4-epoch `MODEL_META_CACHES` (512 FIFO per bucket) in `pricing.mjs`; 4096-char header timestamp lookup, safe trailing `exitCode` extraction, and cursor-indexed tool-call pairing in `parser.mjs`; streaming early-exit `truncate()`, media `statSync` cache, and `_overviewCache` / `_stepBrowserCache` in `session-detail.mjs`; 1s success-only TTL cache in `sqlite-meta.mjs`; pre-split HUD template assembly in `native-hud-script.mjs`; and native `zlib.crc32` fast path in `updater.mjs`.
+- **Response caching, non-blocking startup warmup & hover prefetch**: added `Buffer`-backed static asset cache, pre-split HTML template cache, and `sessionResponseCache` (caching both full and `omitSessions=1` payloads with pre-serialized `out.json`) in `router.mjs`; added single-flight `warmRecentSession()` scheduled asynchronously via `setImmediate` after listening in `main.mjs`; and added `GET /api/prefetch` with bounded 10s TTL throttling from Native HUD and 120ms debounced Insights session-card hover (clearing timer on click/leave).
+
 ### v0.1.12
 - **Fixed Native HUD popover flipping below the composer when expanding "More Stats"**: reworked `positionPopover()` to compare available space above vs. below the anchor and stay on the larger side (keeping bottom-composer popovers above the input box), clamping `maxHeight` dynamically with a themed internal vertical scrollbar (`overflow-y: auto`, `overscroll-behavior: contain`) so tall popovers remain reachable in short windows.
 
