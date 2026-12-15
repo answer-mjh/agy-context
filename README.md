@@ -136,6 +136,10 @@ Antigravity 不会自动更新第三方插件。agy-context **0.1.6+** 在插件
 
 ## 更新日志
 
+### v0.1.14
+- **Insights 周配额图表、5 分钟切片与按池统计全面对齐**：将周配额按池独立周期统计（Gemini / Claude & GPT 等）精确对齐到 5 分钟时间切片（避免重置前 10 分钟内的技能/工具/命令泄露进新周期），统一 7 天柱状图、8 周热力图 `inCycle` 边界与 KPI 口径，并支持周期滚转 ETag 失效与未触碰配额池零值归位。
+- **前端 UI 交互与样式体系重构**：新增统一线性 SVG 图标库（`AGY.icons`）与声明式富文本 Tooltip / Popover（`data-tip` / `data-popover`），替换原有 Unicode 符号与长 `title`；重构顶栏、图表与各视图交互为事件委托，补齐焦点保持、`Escape` 关抽屉、`:focus-visible` 键盘焦点环及窄侧栏次级遥测折叠；新增 1 秒轻量级缓存 TTL 局部倒计时刷新，并合并清理 `app.css` 中 67 组重复选择器覆写与补充主题语义变量。
+
 ### v0.1.13
 - **后端热路径与解析性能全面优化**：`tokenizer.mjs` 采用高位 Unicode `CJK_TEST_RE` ASCII 快路径与 `indexOf('\n')` 行计数；`pricing.mjs` 新增 4 纪元 `MODEL_META_CACHES`（每桶 FIFO 512）；`parser.mjs` 限制前 4096 字符提取时间戳、安全取尾部 `exitCode`（避免 stdout 字面量误遮蔽）并以游标索引替代 `shift()`；`session-detail.mjs` 新增单趟早停流式 `truncate()`、媒体 `statSync` 缓存及 `_overviewCache` / `_stepBrowserCache`；`sqlite-meta.mjs` 增加 1s 成功结果 TTL 缓存（失败绝不缓存）；`native-hud-script.mjs` 预切分模板免重复正则替换；`updater.mjs` 优先复用原生 `zlib.crc32`。
 - **HTTP 响应缓存、异步启动预热与卡片悬停预取**：`router.mjs` 缓存静态资源预编码 `Buffer` 与预切分 HTML 模板，新增 `sessionResponseCache`（覆盖全量与 `omitSessions=1` 并预序列化 `out.json`），热 `/api/session` 与 `/api/step` 响应耗时显著降低；Sidecar/Standalone 启动监听后异步单飞预热最近会话，Native HUD 与 Insights 会话卡片新增 `GET /api/prefetch` 节流预取（120ms 防抖且点击自动清理定时器）。
