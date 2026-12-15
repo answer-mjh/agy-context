@@ -99,8 +99,17 @@
         svg += `<rect x="${cx - barW / 2}" y="${padT + plotH - tokH}" width="${barW}" height="${tokH}" rx="4" fill="var(--bar-token)"/>`;
       }
       svg += `<rect x="${cx - slotW / 2}" y="${padT}" width="${slotW}" height="${plotH}" fill="transparent"/>`;
-      if (days.length <= 7 || idx % 2 === 0) {
-        svg += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="10" fill="var(--ink-muted)">${escHtml(label)}</text>`;
+      const labelStep = days.length > 8 ? Math.ceil(days.length / 7) : 1;
+      const isLast = idx === days.length - 1;
+      const isSecondLast = idx === days.length - 2;
+      const showLabel =
+        days.length <= 8 ||
+        idx === 0 ||
+        isLast ||
+        (idx % labelStep === 0 && !(isSecondLast && labelStep > 1));
+      if (showLabel) {
+        const futureOpacity = d.isFuture ? ' opacity="0.55"' : '';
+        svg += `<text x="${cx}" y="${H - 7}" text-anchor="middle" font-size="10" fill="var(--ink-muted)"${futureOpacity}>${escHtml(label)}</text>`;
       }
       svg += `</g>`;
     });
@@ -116,7 +125,8 @@
           `<div style="font-weight:600;margin-bottom:3px">${escHtml(d.date)}</div>` +
           `<div>Tokens: <b>${escHtml(fmtTokens(d.tokens))}</b></div>` +
           `<div>Cost: <b>${escHtml(fmtCost(d.cost))}</b></div>` +
-          `<div>Requests: <b>${d.requests}</b></div>`
+          `<div>Requests: <b>${d.requests}</b></div>` +
+          (d.isFuture ? `<div style="color:var(--ink-muted)">${escHtml(AGY.i18n.t('chartFutureDay'))}</div>` : '')
         );
       });
       g.addEventListener('mouseleave', () => AGY.bridge.hideTooltip());
@@ -126,7 +136,7 @@
   /**
    * 8-Week (56-day) Activity Heatmap (DSH style: supports 'tokens' | 'sessions' metric)
    */
-  function renderHeatmap56(container, cells, selectedDay, onSelectDay, metric = 'tokens') {
+  function renderHeatmap56(container, cells, selectedDay, onSelectDay, metric = 'tokens', options = {}) {
     const { fmtTokens, fmtCost, getLang, escHtml } = AGY.i18n;
     const isSessions = metric === 'sessions';
     const valOf = (c) => (isSessions ? (c.sessions || 0) : (c.tokens || 0));
@@ -170,10 +180,15 @@
           lastMonth = mLabel;
         }
       }
+      const weeklyMode = Boolean(options?.weeklyMode);
       const isSelected = selectedDay && selectedDay === c.date;
-      const stroke = isSelected ? 'var(--ink)' : 'transparent';
-      const sw = isSelected ? 2 : 0;
-      svg += `<rect class="hm-cell" data-idx="${idx}" x="${x}" y="${y}" width="${cellSize}" height="${cellSize}" rx="4" fill="${levelColor(valOf(c))}" stroke="${stroke}" stroke-width="${sw}" style="cursor:pointer"/>`;
+      const isInCycle = weeklyMode && c.inCycle === true;
+      const isOutOfCycle = weeklyMode && c.inCycle === false;
+      const stroke = isSelected ? 'var(--ink)' : (isInCycle ? 'var(--accent)' : 'transparent');
+      const sw = isSelected ? 2 : (isInCycle ? 1 : 0);
+      const strokeOpacityAttr = !isSelected && isInCycle ? ' stroke-opacity="0.55"' : '';
+      const opacityAttr = isOutOfCycle ? ' opacity="0.32"' : '';
+      svg += `<rect class="hm-cell" data-idx="${idx}" x="${x}" y="${y}" width="${cellSize}" height="${cellSize}" rx="4" fill="${levelColor(valOf(c))}" stroke="${stroke}" stroke-width="${sw}"${strokeOpacityAttr}${opacityAttr} style="cursor:pointer"/>`;
     });
     svg += `</svg>`;
     container.innerHTML = svg;

@@ -7,7 +7,7 @@ import { buildContextObservation, resolveStepBilling } from './observation.mjs';
 import { readConversationMetaMap } from './sqlite-meta.mjs';
 import { getGeneratorMetadata, getUserQuotaSummary, getUserStatus } from './ls-rpc.mjs';
 import { loadPrefs } from './prefs.mjs';
-import { inferModelQuotaPool, resolveWeeklyQuotaWindow } from './quota.mjs';
+import { WEEKLY_WINDOW_MS, inferModelQuotaPool, resolveWeeklyQuotaWindow } from './quota.mjs';
 import { QuotaRunwayTracker, buildQuotaOverview } from './quota-runway.mjs';
 import {
   MIN_OUTPUT_TOKENS_FOR_SPEED,
@@ -20,7 +20,7 @@ import {
   parseOfficialContext,
 } from './official-context.mjs';
 
-const CACHE_VERSION = 16;
+const CACHE_VERSION = 17;
 const SLICE_MS = 5 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -187,7 +187,7 @@ async function buildConversationProjection(convId, transcriptPath, meta) {
   const recordBucketCount = (entry, createdMs, pool = 'other', isError = null) => {
     if (!entry || !(createdMs > 0)) return;
     if (!entry.buckets) entry.buckets = {};
-    const key = `${Math.floor(createdMs / HOUR_MS) * HOUR_MS}|${pool || 'other'}`;
+    const key = `${Math.floor(createdMs / SLICE_MS) * SLICE_MS}|${pool || 'other'}`;
     if (isError === null) {
       entry.buckets[key] = (entry.buckets[key] || 0) + 1;
     } else {
@@ -800,15 +800,17 @@ export class ProjectionStore {
       getUserQuotaSummary({ force }),
       getUserStatus({ force }),
     ]);
+    const nowMs = Date.now();
     const weeklyQuota = range === 'weekly_quota'
-      ? resolveWeeklyQuotaWindow(quotaSummary, quotaPool)
+      ? resolveWeeklyQuotaWindow(quotaSummary, quotaPool, nowMs)
       : null;
     const prefs = loadPrefs();
     const quotaOverview = buildQuotaOverview(quotaSummary, userStatus, this.runwayTracker, {
       billingDay: prefs.billingDay,
+      nowMs,
     });
 
-    const todayDate = new Date();
+    const todayDate = new Date(nowMs);
     todayDate.setHours(0, 0, 0, 0);
     const todayKey = formatLocalDateKey(todayDate);
 
@@ -825,25 +827,167 @@ export class ProjectionStore {
       range === '30d' ? dateKeyDaysAgo(29) :
       '';
 
-    const isWeeklyMode = range === 'weekly_quota' && !selectedDay && Boolean(weeklyQuota);
+    const isWeeklyRange = range === 'weekly_quota' && Boolean(weeklyQuota);
+    const untouchedPoolSet = new Set(
+      (weeklyQuota?.pools || []).filter(p => p.untouched).map(p => p.pool)
+    );
     const inWeeklyWindow = (bucketMs, bucketDurMs, pool) => {
       if (!weeklyQuota || !(bucketMs > 0)) return false;
-      if (quotaPool !== 'all' && pool !== quotaPool) return false;
-      const win =
-        quotaPool === 'all' && weeklyQuota.hasDistinctResets && weeklyQuota.poolWindows?.[pool]
-          ? weeklyQuota.poolWindows[pool]
-          : weeklyQuota;
-      return bucketMs + bucketDurMs > win.cycleStartMs && bucketMs < win.cycleEndMs;
+      const midMs = bucketMs + bucketDurMs / 2;
+      if (quotaPool !== 'all') {
+        if (pool !== quotaPool || weeklyQuota.untouched) return false;
+        if (weeklyQuota.cycleStartMs > 0 && weeklyQuota.cycleEndMs > 0) {
+          return midMs >= weeklyQuota.cycleStartMs && midMs < weeklyQuota.cycleEndMs;
+        }
+        return false;
+      }
+      if (weeklyQuota.source === 'official') {
+        if (weeklyQuota.untouched) return false;
+        const win = weeklyQuota.poolWindows?.[pool];
+        if (win && win.cycleStartMs > 0 && win.cycleEndMs > 0) {
+          return midMs >= win.cycleStartMs && midMs < win.cycleEndMs;
+        }
+        if (untouchedPoolSet.has(pool)) return false;
+        if (weeklyQuota.cycleStartMs > 0 && weeklyQuota.cycleEndMs > 0) {
+          return midMs >= weeklyQuota.cycleStartMs && midMs < weeklyQuota.cycleEndMs;
+        }
+        return midMs >= nowMs - WEEKLY_WINDOW_MS && midMs <= nowMs;
+      }
+      if (weeklyQuota.cycleStartMs > 0 && weeklyQuota.cycleEndMs > 0) {
+        return midMs >= weeklyQuota.cycleStartMs && midMs < weeklyQuota.cycleEndMs;
+      }
+      return false;
     };
 
-    // Always compute 7-day chart & 8-week (56-day) heatmap across all conversations (filtered by workspace/search if set)
+    const resolveWeeklySliceDateKey = (bucketMs, bucketDurMs, pool) => {
+      let winStart = 0;
+      if (quotaPool !== 'all') {
+        winStart = weeklyQuota?.cycleStartMs || 0;
+      } else {
+        winStart =
+          weeklyQuota?.poolWindows?.[pool]?.cycleStartMs ??
+          weeklyQuota?.cycleStartMs ??
+          (nowMs - WEEKLY_WINDOW_MS);
+      }
+      const effectiveMs = winStart > 0 && bucketMs < winStart ? winStart : bucketMs;
+      return formatLocalDateKey(new Date(effectiveMs));
+    };
+
+    const inWeeklySelection = (bucketMs, bucketDurMs, pool) => {
+      if (!inWeeklyWindow(bucketMs, bucketDurMs, pool)) return false;
+      if (selectedDay) {
+        return resolveWeeklySliceDateKey(bucketMs, bucketDurMs, pool) === selectedDay;
+      }
+      return true;
+    };
+
+    const inPoolOwnWeeklyCycle = (bucketMs, bucketDurMs, pool) => {
+      if (!weeklyQuota || weeklyQuota.source !== 'official' || !(bucketMs > 0) || !pool) return false;
+      if (untouchedPoolSet.has(pool)) return false;
+      const win = weeklyQuota.poolWindows?.[pool];
+      if (!win || !(win.cycleStartMs > 0) || !(win.cycleEndMs > 0)) return false;
+      const midMs = bucketMs + bucketDurMs / 2;
+      if (!(midMs >= win.cycleStartMs && midMs < win.cycleEndMs)) return false;
+      if (selectedDay) {
+        const effectiveMs = bucketMs < win.cycleStartMs ? win.cycleStartMs : bucketMs;
+        return formatLocalDateKey(new Date(effectiveMs)) === selectedDay;
+      }
+      return true;
+    };
+
+    const weeklyPoolUsage = {};
+    if (isWeeklyRange && weeklyQuota?.source === 'official') {
+      for (const p of weeklyQuota.pools || []) {
+        weeklyPoolUsage[p.pool] = { billableTokens: 0, cost: 0, requests: 0 };
+      }
+    }
+
+    const buildLocalDateRange = (startMs, endInclusiveMs, maxDays = 14) => {
+      const startD = new Date(startMs);
+      startD.setHours(0, 0, 0, 0);
+      const endD = new Date(endInclusiveMs);
+      endD.setHours(0, 0, 0, 0);
+      if (Number.isNaN(startD.getTime()) || Number.isNaN(endD.getTime()) || endD < startD) {
+        return [];
+      }
+      const keys = [];
+      const cur = new Date(startD);
+      while (cur <= endD) {
+        keys.push(formatLocalDateKey(cur));
+        cur.setDate(cur.getDate() + 1);
+        if (keys.length > 60) break;
+      }
+      if (maxDays > 0 && keys.length > maxDays) {
+        return keys.slice(keys.length - maxDays);
+      }
+      return keys;
+    };
+
+    // Build chart slots aligned to official weekly quota cycle when in weekly_quota mode, else rolling 7d
     const chart7Days = [];
     const chart7Map = new Map();
-    for (let i = 6; i >= 0; i--) {
-      const dk = dateKeyDaysAgo(i);
-      const item = { date: dk, tokens: 0, cost: 0, requests: 0 };
-      chart7Days.push(item);
-      chart7Map.set(dk, item);
+    let chartMeta = null;
+
+    if (isWeeklyRange) {
+      let dateKeys = [];
+      let distinctCycles = false;
+      const isUntouched = Boolean(weeklyQuota.untouched);
+
+      if (isUntouched) {
+        for (let i = 0; i < 7; i++) {
+          const d = new Date(todayDate);
+          d.setDate(d.getDate() + i);
+          dateKeys.push(formatLocalDateKey(d));
+        }
+      } else if (weeklyQuota.cycleStartMs > 0 && weeklyQuota.cycleEndMs > 0) {
+        dateKeys = buildLocalDateRange(weeklyQuota.cycleStartMs, weeklyQuota.cycleEndMs - 1, 14);
+      } else if (quotaPool === 'all' && weeklyQuota.hasDistinctResets) {
+        const validWins = Object.values(weeklyQuota.poolWindows || {}).filter(
+          w => w && w.cycleStartMs > 0 && w.cycleEndMs > 0
+        );
+        if (validWins.length > 0) {
+          const minStart = Math.min(...validWins.map(w => w.cycleStartMs));
+          const maxEnd = Math.max(...validWins.map(w => w.cycleEndMs));
+          dateKeys = buildLocalDateRange(minStart, maxEnd - 1, 14);
+          distinctCycles = true;
+        }
+      }
+
+      if (dateKeys.length === 0) {
+        for (let i = 6; i >= 0; i--) {
+          dateKeys.push(dateKeyDaysAgo(i));
+        }
+      }
+
+      for (const dk of dateKeys) {
+        const item = { date: dk, tokens: 0, cost: 0, requests: 0, isFuture: dk > todayKey };
+        chart7Days.push(item);
+        chart7Map.set(dk, item);
+      }
+
+      chartMeta = {
+        mode: 'weekly_quota',
+        startDate: chart7Days[0]?.date || todayKey,
+        endDate: chart7Days[chart7Days.length - 1]?.date || todayKey,
+        pool: quotaPool,
+        distinctCycles,
+        untouched: isUntouched,
+      };
+    } else {
+      for (let i = 6; i >= 0; i--) {
+        const dk = dateKeyDaysAgo(i);
+        const item = { date: dk, tokens: 0, cost: 0, requests: 0 };
+        chart7Days.push(item);
+        chart7Map.set(dk, item);
+      }
+      chartMeta = {
+        mode: 'rolling_7d',
+        startDate: chart7Days[0]?.date || todayKey,
+        endDate: chart7Days[chart7Days.length - 1]?.date || todayKey,
+        pool: 'all',
+        distinctCycles: false,
+        untouched: false,
+      };
     }
 
     const heatmap56 = [];
@@ -852,7 +996,9 @@ export class ProjectionStore {
       const d = new Date(todayDate);
       d.setDate(d.getDate() - i);
       const dk = formatLocalDateKey(d);
-      const item = { date: dk, dow: d.getDay(), tokens: 0, cost: 0, requests: 0, sessions: 0 };
+      const item = isWeeklyRange
+        ? { date: dk, dow: d.getDay(), tokens: 0, cost: 0, requests: 0, sessions: 0, inCycle: chart7Map.has(dk) }
+        : { date: dk, dow: d.getDay(), tokens: 0, cost: 0, requests: 0, sessions: 0 };
       heatmap56.push(item);
       heatmapMap.set(dk, item);
     }
@@ -874,15 +1020,15 @@ export class ProjectionStore {
     const windowCount = (entry) => {
       if (!entry) return 0;
       if (range === 'all' && !selectedDay) return entry.count || 0;
-      if (isWeeklyMode) {
+      if (isWeeklyRange) {
         if (!entry.buckets || typeof entry.buckets !== 'object') return 0;
         let total = 0;
         for (const [bKey, value] of Object.entries(entry.buckets)) {
           const sep = bKey.indexOf('|');
           if (sep <= 0) continue;
-          const hourMs = Number(bKey.slice(0, sep));
+          const sliceMs = Number(bKey.slice(0, sep));
           const pool = bKey.slice(sep + 1);
-          if (!inWeeklyWindow(hourMs, HOUR_MS, pool)) continue;
+          if (!inWeeklySelection(sliceMs, SLICE_MS, pool)) continue;
           total += typeof value === 'number' ? value : (value?.count || 0);
         }
         return total;
@@ -899,15 +1045,15 @@ export class ProjectionStore {
     const windowFailed = (entry) => {
       if (!entry) return 0;
       if (range === 'all' && !selectedDay) return entry.failed || 0;
-      if (isWeeklyMode) {
+      if (isWeeklyRange) {
         if (!entry.buckets || typeof entry.buckets !== 'object') return 0;
         let total = 0;
         for (const [bKey, value] of Object.entries(entry.buckets)) {
           const sep = bKey.indexOf('|');
           if (sep <= 0) continue;
-          const hourMs = Number(bKey.slice(0, sep));
+          const sliceMs = Number(bKey.slice(0, sep));
           const pool = bKey.slice(sep + 1);
-          if (inWeeklyWindow(hourMs, HOUR_MS, pool) && value && typeof value === 'object') {
+          if (inWeeklySelection(sliceMs, SLICE_MS, pool) && value && typeof value === 'object') {
             total += value.failed || 0;
           }
         }
@@ -982,21 +1128,58 @@ export class ProjectionStore {
       if (workspaceFilter && c.workspaceName !== workspaceFilter) continue;
       const isSub = Boolean(c.isSubagent || c.parentConversationId || (c.nestingDepth || 0) > 0);
 
-      // Contribute to 7-day chart & 56-day heatmap regardless of selectedDay
-      for (const [dk, dObj] of Object.entries(c.daily || {})) {
-        const c7 = chart7Map.get(dk);
-        if (c7) {
-          c7.tokens += dObj.billableTokens || 0;
-          c7.cost += dObj.cost || 0;
-          c7.requests += dObj.requests || 0;
+      // Contribute to 7-day chart & 56-day heatmap (non-weekly uses c.daily; weekly uses official slices below)
+      if (!isWeeklyRange) {
+        for (const [dk, dObj] of Object.entries(c.daily || {})) {
+          const c7 = chart7Map.get(dk);
+          if (c7) {
+            c7.tokens += dObj.billableTokens || 0;
+            c7.cost += dObj.cost || 0;
+            c7.requests += dObj.requests || 0;
+          }
+          const hm = heatmapMap.get(dk);
+          if (hm) {
+            hm.tokens += dObj.billableTokens || 0;
+            hm.cost += dObj.cost || 0;
+            hm.requests += dObj.requests || 0;
+            if (!isSub && ((dObj.billableTokens || 0) > 0 || (dObj.requests || 0) > 0)) {
+              hm.sessions++;
+            }
+          }
         }
-        const hm = heatmapMap.get(dk);
-        if (hm) {
-          hm.tokens += dObj.billableTokens || 0;
-          hm.cost += dObj.cost || 0;
-          hm.requests += dObj.requests || 0;
-          if (!isSub && ((dObj.billableTokens || 0) > 0 || (dObj.requests || 0) > 0)) {
-            hm.sessions++;
+      } else {
+        const passesInteractiveFilters =
+          (!skillFilter || windowCount(c.skills?.[skillFilter]) > 0) &&
+          (!toolFilter || windowCount(c.tools?.[toolFilter]) > 0) &&
+          (!cmdFilter || windowCount(c.commands?.[cmdFilter]) > 0) &&
+          (!searchQ || `${c.title} ${c.id} ${c.workspaceName} ${c.workspacePath} ${c.latestModel}`.toLowerCase().includes(searchQ));
+        if (passesInteractiveFilters) {
+          const seenHmDays = new Set();
+          for (const sl of c.slices || []) {
+            if (weeklyQuota?.source === 'official' && inPoolOwnWeeklyCycle(sl.t, SLICE_MS, sl.p)) {
+              const pu = weeklyPoolUsage[sl.p] || (weeklyPoolUsage[sl.p] = { billableTokens: 0, cost: 0, requests: 0 });
+              pu.billableTokens += sl.bill || 0;
+              pu.cost += sl.cost || 0;
+              pu.requests += sl.req || 0;
+            }
+            if (!inWeeklyWindow(sl.t, SLICE_MS, sl.p)) continue;
+            const dk = resolveWeeklySliceDateKey(sl.t, SLICE_MS, sl.p);
+            const c7 = chart7Map.get(dk);
+            if (c7) {
+              c7.tokens += sl.bill || 0;
+              c7.cost += sl.cost || 0;
+              c7.requests += sl.req || 0;
+            }
+            const hm = heatmapMap.get(dk);
+            if (hm) {
+              hm.tokens += sl.bill || 0;
+              hm.cost += sl.cost || 0;
+              hm.requests += sl.req || 0;
+              if (!isSub && ((sl.bill || 0) > 0 || (sl.req || 0) > 0) && !seenHmDays.has(dk)) {
+                seenHmDays.add(dk);
+                hm.sessions++;
+              }
+            }
           }
         }
       }
@@ -1028,9 +1211,9 @@ export class ProjectionStore {
         rangeRequests = c.requestsCount;
         rangeTurns = c.turnsCount;
         rangeToolCalls = c.toolCallsCount;
-      } else if (isWeeklyMode) {
+      } else if (isWeeklyRange) {
         for (const sl of c.slices || []) {
-          if (inWeeklyWindow(sl.t, SLICE_MS, sl.p)) {
+          if (inWeeklySelection(sl.t, SLICE_MS, sl.p)) {
             hasActivityInWindow = true;
             rangeBillable += sl.bill || 0;
             rangeInput += sl.in || 0;
@@ -1229,11 +1412,24 @@ export class ProjectionStore {
     const avgTtftMs = timingAgg.ttftSamples > 0 ? Math.round(timingAgg.ttftMs / timingAgg.ttftSamples) : 0;
     const speedSource = hasStreamingSpeed ? 'streaming' : 'estimated';
 
+    const weeklyQuotaPayload = isWeeklyRange && weeklyQuota
+      ? {
+          ...weeklyQuota,
+          poolUsage: weeklyPoolUsage,
+          pools: (weeklyQuota.pools || []).map(p => ({
+            ...p,
+            cycleBillableTokens: weeklyPoolUsage[p.pool]?.billableTokens ?? 0,
+            cycleCost: weeklyPoolUsage[p.pool]?.cost ?? 0,
+            cycleRequests: weeklyPoolUsage[p.pool]?.requests ?? 0,
+          })),
+        }
+      : weeklyQuota;
+
     return {
       generatedAt: Date.now(),
       range,
-      quotaPool: isWeeklyMode && weeklyQuota ? weeklyQuota.selectedPool : 'all',
-      weeklyQuota,
+      quotaPool: isWeeklyRange && weeklyQuota ? weeklyQuota.selectedPool : 'all',
+      weeklyQuota: weeklyQuotaPayload,
       quotaOverview,
       selectedDay,
       workspaces: [...workspaceSet].sort(),
@@ -1245,6 +1441,7 @@ export class ProjectionStore {
         endToEndTokensPerSec,
         speedSource,
       },
+      chartMeta,
       chart7Days,
       heatmap56,
       rankings: {

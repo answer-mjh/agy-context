@@ -13,6 +13,19 @@
     return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
 
+  function fmtShortDate(input) {
+    if (typeof input === 'string') {
+      const m = input.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return `${m[2]}/${m[3]}`;
+    }
+    const ms = Number(input);
+    if (!(ms > 0)) return '';
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (v) => String(v).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+  }
+
   function fmtCountdown(resetAt) {
     if (!(resetAt > 0)) return '';
     const diffMs = resetAt - Date.now();
@@ -26,16 +39,89 @@
     return `${minutes}m`;
   }
 
+  const WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+  function formatPoolWeeklyCycle(poolEntry, weeklyQuota) {
+    const { t } = AGY.i18n;
+    const poolKey = poolEntry?.pool || '';
+    const win = poolKey && weeklyQuota?.poolWindows?.[poolKey] ? weeklyQuota.poolWindows[poolKey] : null;
+    if (win && win.cycleStartMs > 0 && win.cycleEndMs > 0) {
+      return `${fmtCycleStamp(win.cycleStartMs)} → ${fmtCycleStamp(win.cycleEndMs)}`;
+    }
+    const weeklyPool = Array.isArray(weeklyQuota?.pools)
+      ? weeklyQuota.pools.find(item => item.pool === poolKey)
+      : null;
+    if (weeklyPool && weeklyPool.cycleStartMs > 0 && weeklyPool.cycleEndMs > 0) {
+      return `${fmtCycleStamp(weeklyPool.cycleStartMs)} → ${fmtCycleStamp(weeklyPool.cycleEndMs)}`;
+    }
+    const w7 = poolEntry?.window7d || null;
+    if (w7?.resetAt > 0) {
+      return `${fmtCycleStamp(w7.resetAt - WEEKLY_WINDOW_MS)} → ${fmtCycleStamp(w7.resetAt)}`;
+    }
+    if (
+      weeklyPool?.untouched ||
+      (w7 && w7.remainingFraction === 1 && !w7.resetAt)
+    ) {
+      return t('weeklyQuotaUntouched');
+    }
+    return '';
+  }
+
+  function computeRangeTitle(range, weeklyQuota) {
+    const { t } = AGY.i18n;
+    if (range !== 'weekly_quota') return '';
+    if (weeklyQuota?.source === 'fallback_calendar_week') {
+      return t('weeklyQuotaFallbackHint');
+    }
+    if (weeklyQuota?.source !== 'official') return '';
+    const lines = [t('weeklyQuotaOfficialSource')];
+    if (weeklyQuota.untouched) {
+      lines.push(t('weeklyQuotaUntouchedTip'));
+    }
+    if (weeklyQuota.selectedPool === 'all' && weeklyQuota.hasDistinctResets) {
+      const poolList = Array.isArray(weeklyQuota.pools) ? weeklyQuota.pools : [];
+      for (const p of poolList) {
+        const cycle = formatPoolWeeklyCycle(p, weeklyQuota);
+        if (cycle) {
+          lines.push(`${p.label || p.pool}: ${cycle}`);
+        }
+      }
+      if (lines.length === 1 && weeklyQuota.poolWindows) {
+        for (const [poolKey, win] of Object.entries(weeklyQuota.poolWindows)) {
+          if (win?.cycleStartMs > 0 && win?.cycleEndMs > 0) {
+            lines.push(`${win.label || poolKey}: ${fmtCycleStamp(win.cycleStartMs)} → ${fmtCycleStamp(win.cycleEndMs)}`);
+          }
+        }
+      }
+    }
+    return lines.join('\n');
+  }
+
   function computeRangeLabel(range, selectedDay, weeklyQuota) {
     const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     if (selectedDay) return selectedDay;
     const today = new Date();
     if (range === 'today') return `${fmt(today)} → ${fmt(today)}`;
     if (range === 'weekly_quota') {
-      if (weeklyQuota?.cycleStartMs && weeklyQuota?.cycleEndMs) {
-        if (weeklyQuota.source === 'official') {
+      if (weeklyQuota?.source === 'official') {
+        if (weeklyQuota.untouched) {
+          return AGY.i18n.t('weeklyQuotaUntouched');
+        }
+        if (weeklyQuota.selectedPool === 'all' && weeklyQuota.hasDistinctResets) {
+          const activePools = (Array.isArray(weeklyQuota.pools) ? weeklyQuota.pools : [])
+            .filter(p => p && p.cycleStartMs > 0 && p.cycleEndMs > 0);
+          if (activePools.length > 0 && activePools.length <= 2) {
+            return activePools
+              .map(p => `${p.label || p.pool} ${fmtShortDate(p.cycleStartMs)}→${fmtShortDate(p.cycleEndMs)}`)
+              .join(' · ');
+          }
+          return AGY.i18n.t('weeklyQuotaMultiCycleBadge');
+        }
+        if (weeklyQuota.cycleStartMs && weeklyQuota.cycleEndMs) {
           return `${fmtCycleStamp(weeklyQuota.cycleStartMs)} → ${fmtCycleStamp(weeklyQuota.cycleEndMs)}`;
         }
+      }
+      if (weeklyQuota?.cycleStartMs && weeklyQuota?.cycleEndMs) {
         const s = new Date(weeklyQuota.cycleStartMs);
         const e = new Date(weeklyQuota.cycleEndMs - 1);
         return `${fmt(s)} → ${fmt(e)} (${AGY.i18n.t('weeklyQuotaFallbackTag')})`;
@@ -215,10 +301,25 @@
       const runwayHtml = renderRunwayPill(v.runway, isZh);
       const isActiveFilter = isWeeklyMode && activePool === p.pool;
       const clickAttr = isWeeklyMode ? ` data-qpool="${escHtml(p.pool)}"` : '';
+      const filterTagHtml = isWeeklyMode
+        ? `<span class="dsh-quota-filter-tag">${escHtml(isActiveFilter ? t('weeklyQuotaFilterActive') : t('weeklyQuotaFilterCue'))}</span>`
+        : '';
+      const cycleText = isWeeklyMode ? formatPoolWeeklyCycle(p, weeklyQuota) : '';
+      const poolUsageEntry = isWeeklyMode ? weeklyQuota?.poolUsage?.[p.pool] : null;
+      const poolUsedTokens = poolUsageEntry && typeof poolUsageEntry.billableTokens === 'number'
+        ? poolUsageEntry.billableTokens
+        : null;
+      const poolUsedHtml = isWeeklyMode && poolUsedTokens !== null
+        ? `<span class="dsh-quota-used-pill mono">${escHtml(t('weeklyQuotaCycleUsed'))} ${escHtml(AGY.i18n.fmtTokens(poolUsedTokens))}</span>`
+        : '';
+      const cycleHtml = isWeeklyMode && (cycleText || poolUsedHtml)
+        ? `<div class="dsh-quota-cycle-row">${cycleText ? `<span class="dsh-quota-cycle mono">${escHtml(t('weeklyQuotaCyclePrefix'))} ${escHtml(cycleText)}</span>` : '<span></span>'}${poolUsedHtml}</div>`
+        : '';
       const tipLines = [
         p.label,
         p.window5h ? `5h: ${p.window5h.remainingPct}% ${t('weeklyQuotaRemaining')}${p.window5h.resetAt ? ` (${fmtCycleStamp(p.window5h.resetAt)})` : ''}` : '',
         p.window7d ? `7d: ${p.window7d.remainingPct}% ${t('weeklyQuotaRemaining')}${p.window7d.resetAt ? ` (${fmtCycleStamp(p.window7d.resetAt)})` : ''}` : '',
+        cycleText ? `${t('weeklyQuotaCyclePrefix')}: ${cycleText}` : '',
       ].filter(Boolean).join('\n');
 
       return `
@@ -228,6 +329,7 @@
               <span class="dsh-quota-dot ${dotClass}"></span>
               <span>${escHtml(p.label)}</span>
               ${winBadge}
+              ${filterTagHtml}
             </span>
             <span class="dsh-quota-pct mono">${escHtml(pctText)}</span>
           </div>
@@ -238,9 +340,23 @@
             <span class="dsh-quota-meta mono">${escHtml(resetText || '—')}</span>
             ${runwayHtml}
           </div>
+          ${cycleHtml}
         </div>
       `;
     }).join('');
+
+    const hasMultiCycleNote = isWeeklyMode && activePool === 'all' && Boolean(weeklyQuota?.hasDistinctResets);
+    const multiCycleParts = [];
+    if (hasMultiCycleNote) {
+      const sourcePools = pools.length > 0 ? pools : (weeklyQuota?.pools || []);
+      for (const p of sourcePools) {
+        const cycle = formatPoolWeeklyCycle(p, weeklyQuota);
+        if (cycle) multiCycleParts.push(`${p.label || p.pool}: ${cycle}`);
+      }
+    }
+    const multiCycleHtml = hasMultiCycleNote
+      ? `<div class="dsh-quota-note">${multiCycleParts.length > 0 ? `<span class="mono">${escHtml(multiCycleParts.join(' · '))}</span> · ` : ''}${escHtml(t('weeklyQuotaMultiCycleHint'))}</div>`
+      : '';
 
     const fallbackHtml = hasFallbackWeekly
       ? `<div class="dsh-quota-note">${escHtml(t('weeklyQuotaFallbackHint'))}</div>`
@@ -250,6 +366,7 @@
       <div class="dsh-quota-strip">
         ${controlsHtml}
         ${pools.length > 0 ? `<div class="dsh-quota-pools">${cardsHtml}</div>` : ''}
+        ${multiCycleHtml}
         ${fallbackHtml}
       </div>
     `;
@@ -517,9 +634,35 @@
     const speedTitle = speedLines.join('\n');
 
     const dateSpanLabel = computeRangeLabel(range, filters.day, weeklyQuota);
-    const dateSpanTitle = range === 'weekly_quota' && weeklyQuota?.source === 'official'
-      ? ` title="${escHtml(t('weeklyQuotaOfficialSource'))}"`
-      : '';
+    const dateSpanTitleText = computeRangeTitle(range, weeklyQuota);
+    const dateSpanTitle = dateSpanTitleText ? ` title="${escHtml(dateSpanTitleText)}"` : '';
+    const isWeeklyView = range === 'weekly_quota';
+    const chartMeta = data.chartMeta || null;
+    const chartTitleText = isWeeklyView ? t('chartWeeklyTitle') : t('chart7Title');
+    let chartSubText = '';
+    if (isWeeklyView) {
+      if (weeklyQuota?.untouched || chartMeta?.untouched) {
+        chartSubText = t('weeklyQuotaUntouched');
+      } else if (chartMeta?.startDate && chartMeta?.endDate) {
+        const poolPrefix = quotaPool === 'gemini'
+          ? 'Gemini · '
+          : quotaPool === 'premium'
+            ? 'Claude / GPT · '
+            : '';
+        chartSubText = `${poolPrefix}${fmtShortDate(chartMeta.startDate)} → ${fmtShortDate(chartMeta.endDate)}`;
+      }
+    }
+
+    let kpiPoolBreakdownText = '';
+    if (isWeeklyView && quotaPool === 'all' && weeklyQuota?.source === 'official' && weeklyQuota?.poolUsage) {
+      const poolList = Array.isArray(weeklyQuota.pools) ? weeklyQuota.pools : [];
+      const parts = poolList
+        .filter(p => p && weeklyQuota.poolUsage[p.pool])
+        .map(p => `${p.label || p.pool} ${fmtTokens(weeklyQuota.poolUsage[p.pool].billableTokens || 0)}`);
+      if (parts.length >= 2) {
+        kpiPoolBreakdownText = parts.join(' + ');
+      }
+    }
 
     container.innerHTML = `
       <!-- DSH Insights Page Header -->
@@ -528,7 +671,7 @@
           <span class="dsh-page-title">${escHtml(t('navInsights'))}</span>
           <button class="dsh-chip dsh-chip-btn" id="ins-open-settings">⚙ ${escHtml(t('pluginSettings'))}</button>
           ${renderVersionChip(callbacks?.update || {})}
-          <span class="dsh-chip mono"${dateSpanTitle}>${escHtml(dateSpanLabel)}</span>
+          <span class="dsh-chip mono dsh-cycle-chip"${dateSpanTitle}>${escHtml(dateSpanLabel)}</span>
           ${filters.day ? `<button class="dsh-chip dsh-chip-btn" id="ins-clear-day" style="color:var(--accent)">✕ ${escHtml(filters.day)}</button>` : ''}
         </div>
         <div class="nav-tabs">
@@ -556,6 +699,7 @@
             <div class="dsh-kpi-label">${escHtml(t('kpiBillable'))}</div>
             <div class="dsh-kpi-val">${escHtml(fmtTokens(kpi.billableTokens))}</div>
             <div class="dsh-kpi-sub">${escHtml(t('dshSubTurns'))} ${kpi.turnsCount || 0}${kpi.subagentsCount > 0 ? ` · +${escHtml(fmtTokens(kpi.subagentBillableTokens))} ${escHtml(t('dshSubAgents'))}` : ''}</div>
+            ${kpiPoolBreakdownText ? `<div class="dsh-kpi-breakdown mono">${escHtml(kpiPoolBreakdownText)}</div>` : ''}
           </div>
           <div class="dsh-kpi-card">
             <div class="dsh-kpi-label">${escHtml(t('kpiCost'))}</div>
@@ -582,7 +726,8 @@
         <!-- 7-Day Usage Bar Chart -->
         <div class="card" style="justify-content:space-between">
           <div class="card-header">
-            <span class="card-title">▤ ${escHtml(t('chart7Title'))}</span>
+            <span class="card-title">▤ ${escHtml(chartTitleText)}</span>
+            ${chartSubText ? `<span class="card-subtitle mono">${escHtml(chartSubText)}</span>` : ''}
           </div>
           <div class="chart-wrap" id="ins-chart7"></div>
           <div class="legend-row" style="justify-content:center;font-size:11px">
@@ -596,7 +741,7 @@
           <div class="card-header">
             <span class="card-title">◔ ${escHtml(t('heatmapTitle'))}</span>
             <div class="filter-bar" style="gap:5px">
-              <span class="card-subtitle">${escHtml(t('heatmapSub'))}</span>
+              <span class="card-subtitle">${escHtml(isWeeklyView ? t('heatmapWeeklySub') : t('heatmapSub'))}</span>
               <div class="nav-tabs">
                 <button class="nav-tab ${hmMetric === 'sessions' ? 'active' : ''}" data-hm-metric="sessions" style="padding:2px 8px;font-size:11px">${escHtml(t('hmModeSessions'))}</button>
                 <button class="nav-tab ${hmMetric === 'tokens' ? 'active' : ''}" data-hm-metric="tokens" style="padding:2px 8px;font-size:11px">${escHtml(t('hmModeTokens'))}</button>
@@ -782,7 +927,7 @@
     if (hmHost) {
       AGY.charts.renderHeatmap56(hmHost, data.heatmap56 || [], filters.day || '', (day) => {
         callbacks?.onFilterChange?.({ day });
-      }, hmMetric);
+      }, hmMetric, { weeklyMode: isWeeklyView });
     }
 
     const tokenDonutHost = container.querySelector('#ins-token-donut');
@@ -840,7 +985,9 @@
 
     container.querySelectorAll('[data-qpool]').forEach(btn => {
       btn.addEventListener('click', () => {
-        callbacks?.onFilterChange?.({ quotaPool: btn.getAttribute('data-qpool') || 'all', day: '' });
+        const targetPool = btn.getAttribute('data-qpool') || 'all';
+        const nextPool = targetPool !== 'all' && filters.quotaPool === targetPool ? 'all' : targetPool;
+        callbacks?.onFilterChange?.({ quotaPool: nextPool, day: '' });
       });
     });
 

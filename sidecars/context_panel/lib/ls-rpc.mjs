@@ -16,6 +16,7 @@ const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_CACHE_TTL_MS = 2_000;
 const QUOTA_CACHE_TTL_MS = 30_000;
+const QUOTA_STALE_FALLBACK_MAX_MS = 5 * 60 * 1000;
 const SERVICE_PATH = '/exa.language_server_pb.LanguageServerService';
 
 const responseCache = new Map();
@@ -28,6 +29,21 @@ let inFlightUserStatus = null;
 function positiveInt(value, fallback = 0) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback;
+}
+
+function hasExpiredQuotaReset(summary, nowMs = Date.now()) {
+  if (!summary || !Array.isArray(summary.groups)) return false;
+  for (const group of summary.groups) {
+    if (!group || typeof group !== 'object') continue;
+    if (group.fiveHour?.resetAt > 0 && group.fiveHour.resetAt <= nowMs) return true;
+    if (group.weekly?.resetAt > 0 && group.weekly.resetAt <= nowMs) return true;
+    if (Array.isArray(group.buckets)) {
+      for (const bucket of group.buckets) {
+        if (bucket?.resetAt > 0 && bucket.resetAt <= nowMs) return true;
+      }
+    }
+  }
+  return false;
 }
 
 function parseLoopbackAddress(raw) {
@@ -230,7 +246,12 @@ export async function getUserQuotaSummary(options = {}) {
 
   const ttlMs = positiveInt(options.ttlMs, QUOTA_CACHE_TTL_MS);
   const now = Date.now();
-  if (!options.force && quotaCache && now - quotaCache.at <= ttlMs) {
+  if (
+    !options.force &&
+    quotaCache &&
+    now - quotaCache.at <= ttlMs &&
+    !hasExpiredQuotaReset(quotaCache.value, now)
+  ) {
     return quotaCache.value;
   }
   if (!options.force && inFlightQuota) {
@@ -254,7 +275,14 @@ export async function getUserQuotaSummary(options = {}) {
       }
       return parsed;
     } catch {
-      if (quotaCache) return quotaCache.value;
+      const failNow = Date.now();
+      if (
+        quotaCache &&
+        failNow - quotaCache.at <= QUOTA_STALE_FALLBACK_MAX_MS &&
+        !hasExpiredQuotaReset(quotaCache.value, failNow)
+      ) {
+        return quotaCache.value;
+      }
       return null;
     } finally {
       if (inFlightQuota === promise) {

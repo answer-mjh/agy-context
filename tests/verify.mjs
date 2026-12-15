@@ -1060,7 +1060,14 @@ async function run() {
     assert.equal(weeklyAllRes.status, 200);
     const weeklyAll = await weeklyAllRes.json();
     assert.equal(weeklyAll.range, 'weekly_quota');
-    assert.ok(weeklyAll.weeklyQuota && weeklyAll.weeklyQuota.cycleStartMs < weeklyAll.weeklyQuota.cycleEndMs);
+    assert.ok(
+      weeklyAll.weeklyQuota &&
+      (
+        (weeklyAll.weeklyQuota.cycleStartMs < weeklyAll.weeklyQuota.cycleEndMs) ||
+        (weeklyAll.weeklyQuota.source === 'official' && weeklyAll.weeklyQuota.hasDistinctResets && Object.keys(weeklyAll.weeklyQuota.poolWindows || {}).length >= 2) ||
+        (weeklyAll.weeklyQuota.source === 'official' && weeklyAll.weeklyQuota.untouched)
+      )
+    );
     const weeklyAllSum = weeklyAll.sessions.reduce((acc, item) => acc + (item.billableTokens || 0), 0);
     assert.equal(weeklyAll.kpi.billableTokens, weeklyAllSum + (weeklyAll.kpi.subagentBillableTokens || 0), 'weekly_quota kpi.billableTokens should equal root sessions + subagents');
 
@@ -2602,6 +2609,674 @@ async function run() {
       }
 
       console.log('[verify] TASK-11 hot-path optimizations, caches, prefetch & warmup OK');
+    }
+
+    // 17. TASK-12: Weekly quota multi-cycle isolation, untouched pools, expiry cache invalidation & ETag fingerprint
+    {
+      // 17a. resolveWeeklyQuotaWindow staggered 2-pool scenario (Gemini 12/13->12/20 + Premium 12/09->12/16)
+      const now12 = Date.parse('2026-12-13T08:00:00Z');
+      const geminiResetIso = '2026-12-20T06:55:00Z';
+      const premiumResetIso = '2026-12-16T07:32:00Z';
+      const geminiResetMs = Date.parse(geminiResetIso);
+      const premiumResetMs = Date.parse(premiumResetIso);
+      const staggeredSummary = parseUserQuotaSummary({
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.92, resetTime: geminiResetIso },
+            ],
+          },
+          {
+            displayName: 'Claude and GPT models',
+            buckets: [
+              { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.65, resetTime: premiumResetIso },
+            ],
+          },
+        ],
+      });
+
+      const winAll12 = resolveWeeklyQuotaWindow(staggeredSummary, 'all', now12);
+      assert.equal(winAll12.source, 'official');
+      assert.equal(winAll12.hasDistinctResets, true);
+      assert.equal(winAll12.cycleStartMs, null, 'multi-cycle all mode must not fabricate a >7d union cycleStartMs');
+      assert.equal(winAll12.cycleEndMs, null, 'multi-cycle all mode must not fabricate a >7d union cycleEndMs');
+      assert.equal(winAll12.resetAt, null);
+      assert.equal(winAll12.resetTime, null);
+      assert.equal(winAll12.poolWindows.gemini.cycleEndMs - winAll12.poolWindows.gemini.cycleStartMs, WEEKLY_WINDOW_MS);
+      assert.equal(winAll12.poolWindows.premium.cycleEndMs - winAll12.poolWindows.premium.cycleStartMs, WEEKLY_WINDOW_MS);
+      assert.equal(winAll12.poolWindows.gemini.label, 'Gemini');
+      assert.equal(winAll12.poolWindows.gemini.resetAt, geminiResetMs);
+      assert.equal(winAll12.poolWindows.premium.label, 'Claude / GPT');
+      assert.equal(winAll12.poolWindows.premium.resetAt, premiumResetMs);
+
+      const winGem12 = resolveWeeklyQuotaWindow(staggeredSummary, 'gemini', now12);
+      assert.equal(winGem12.source, 'official');
+      assert.equal(winGem12.cycleStartMs, geminiResetMs - WEEKLY_WINDOW_MS);
+      assert.equal(winGem12.cycleEndMs, geminiResetMs);
+
+      const winPrem12 = resolveWeeklyQuotaWindow(staggeredSummary, 'premium', now12);
+      assert.equal(winPrem12.source, 'official');
+      assert.equal(winPrem12.cycleStartMs, premiumResetMs - WEEKLY_WINDOW_MS);
+      assert.equal(winPrem12.cycleEndMs, premiumResetMs);
+
+      // 17b. Single-pool and all-pool untouched scenarios
+      const partialUntouched = parseUserQuotaSummary({
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.88, resetTime: geminiResetIso }],
+          },
+          {
+            displayName: 'Claude and GPT models',
+            buckets: [{ bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1 }],
+          },
+        ],
+      });
+      const winPremUntouched = resolveWeeklyQuotaWindow(partialUntouched, 'premium', now12);
+      assert.equal(winPremUntouched.source, 'official');
+      assert.equal(winPremUntouched.untouched, true);
+      assert.equal(winPremUntouched.cycleStartMs, null);
+      assert.equal(winPremUntouched.cycleEndMs, null);
+      assert.equal(winPremUntouched.resetAt, null);
+      assert.equal(winPremUntouched.resetTime, null);
+
+      const allUntouchedSummary = parseUserQuotaSummary({
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 1 }],
+          },
+          {
+            displayName: 'Claude and GPT models',
+            buckets: [{ bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1 }],
+          },
+        ],
+      });
+      const winAllUntouched = resolveWeeklyQuotaWindow(allUntouchedSummary, 'all', now12);
+      assert.equal(winAllUntouched.source, 'official');
+      assert.equal(winAllUntouched.untouched, true);
+      assert.equal(winAllUntouched.cycleStartMs, null);
+      assert.equal(winAllUntouched.cycleEndMs, null);
+
+      // 17c. ls-rpc getUserQuotaSummary auto-invalidation on expired resetAt <= Date.now()
+      let quotaExpiryHits = 0;
+      const expiredIso = new Date(Date.now() - 10_000).toISOString();
+      const freshIso = new Date(Date.now() + WEEKLY_WINDOW_MS).toISOString();
+      const mockLsExpiry = createHttpServer((req, res) => {
+        quotaExpiryHits++;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        const resetTime = quotaExpiryHits === 1 ? expiredIso : freshIso;
+        res.end(JSON.stringify({
+          groups: [
+            {
+              displayName: 'Gemini Models',
+              buckets: [
+                { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: quotaExpiryHits === 1 ? 0.4 : 1, resetTime },
+              ],
+            },
+          ],
+        }));
+      });
+      await new Promise((resolve) => mockLsExpiry.listen(0, '127.0.0.1', resolve));
+      const prevLsAddr12c = process.env.ANTIGRAVITY_LS_ADDRESS;
+      const prevLsToken12c = process.env.ANTIGRAVITY_CSRF_TOKEN;
+      try {
+        const addr12c = mockLsExpiry.address();
+        process.env.ANTIGRAVITY_LS_ADDRESS = `http://127.0.0.1:${addr12c.port}`;
+        process.env.ANTIGRAVITY_CSRF_TOKEN = 'task12-expiry-csrf';
+        clearLsCache();
+
+        const firstQuota = await getUserQuotaSummary();
+        assert.equal(quotaExpiryHits, 1);
+        assert.equal(firstQuota.groups[0].weekly.resetTime, expiredIso);
+
+        const secondQuota = await getUserQuotaSummary();
+        assert.equal(quotaExpiryHits, 2, 'expired resetAt <= now must bypass 30s TTL cache and re-fetch');
+        assert.equal(secondQuota.groups[0].weekly.resetTime, freshIso);
+
+        const thirdQuota = await getUserQuotaSummary();
+        assert.equal(quotaExpiryHits, 2, 'fresh non-expired resetAt must hit 30s TTL cache');
+        assert.equal(thirdQuota.groups[0].weekly.resetTime, freshIso);
+        clearLsCache();
+      } finally {
+        if (prevLsAddr12c === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+        else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr12c;
+        if (prevLsToken12c === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+        else process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsToken12c;
+        await new Promise((resolve) => mockLsExpiry.close(resolve));
+      }
+
+      // 17d. ProjectionStore.getInsights({ range: 'weekly_quota' }) + router.handleInsights ETag integration
+      const t12Tmp = mkdtempSync(join(tmpdir(), 'agy-task12-int-'));
+      const prevAgy12 = process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+      const prevData12 = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      const prevLsAddr12d = process.env.ANTIGRAVITY_LS_ADDRESS;
+      const prevLsToken12d = process.env.ANTIGRAVITY_CSRF_TOKEN;
+
+      const baseNow = Date.now();
+      const HOUR = 60 * 60 * 1000;
+      const DAY = 24 * HOUR;
+      let mockQuotaMode = 'staggered_v1';
+      const mockLsInt = createHttpServer((req, res) => {
+        const ep = (req.url || '').split('/').pop();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (ep === 'RetrieveUserQuotaSummary') {
+          if (mockQuotaMode === 'staggered_v1' || mockQuotaMode === 'staggered_v2') {
+            const gemReset = new Date(baseNow + WEEKLY_WINDOW_MS - (mockQuotaMode === 'staggered_v1' ? 2 * HOUR : 1 * HOUR)).toISOString();
+            const premReset = new Date(baseNow + 3 * DAY).toISOString();
+            res.end(JSON.stringify({
+              groups: [
+                {
+                  displayName: 'Gemini Models',
+                  buckets: [
+                    { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTime: new Date(baseNow + 3 * HOUR).toISOString() },
+                    { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.85, resetTime: gemReset },
+                  ],
+                },
+                {
+                  displayName: 'Claude and GPT models',
+                  buckets: [
+                    { bucketId: '3p-5h', window: '5h', remainingFraction: 0.7, resetTime: new Date(baseNow + 2 * HOUR).toISOString() },
+                    { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.6, resetTime: premReset },
+                  ],
+                },
+              ],
+            }));
+            return;
+          }
+          if (mockQuotaMode === 'premium_untouched') {
+            const gemReset = new Date(baseNow + WEEKLY_WINDOW_MS - 2 * HOUR).toISOString();
+            res.end(JSON.stringify({
+              groups: [
+                {
+                  displayName: 'Gemini Models',
+                  buckets: [
+                    { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.85, resetTime: gemReset },
+                  ],
+                },
+                {
+                  displayName: 'Claude and GPT models',
+                  buckets: [
+                    { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1 },
+                  ],
+                },
+              ],
+            }));
+            return;
+          }
+        }
+        res.end(JSON.stringify({}));
+      });
+      await new Promise((resolve) => mockLsInt.listen(0, '127.0.0.1', resolve));
+
+      try {
+        const agyDir12 = join(t12Tmp, 'agy');
+        const brainDir12 = join(agyDir12, 'brain');
+        const dataDir12 = join(t12Tmp, 'data');
+        mkdirSync(dataDir12, { recursive: true });
+
+        const writeConv = (id, model, createdAtMs, inputTokens) => {
+          const logDir = join(brainDir12, id, '.system_generated', 'logs');
+          mkdirSync(logDir, { recursive: true });
+          const iso = new Date(createdAtMs).toISOString();
+          writeFileSync(
+            join(logDir, 'transcript.jsonl'),
+            [
+              JSON.stringify({ step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: iso, content: `prompt ${id}` }),
+              JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: iso, model, input_tokens: inputTokens, cache_read_tokens: 0, output_tokens: 100, content: `reply ${id}`, tool_calls: [] }),
+            ].join('\n') + '\n',
+            'utf8'
+          );
+        };
+
+        // Gemini old cycle (2d ago, before Gemini's cycleStart ~2h ago) -> filtered out
+        writeConv('conv-t12-gem-old', 'gemini-4-neon-high', baseNow - 2 * DAY, 1000);
+        // Gemini active cycle (30m ago) -> kept
+        writeConv('conv-t12-gem-act', 'gemini-4-neon-high', baseNow - 30 * 60 * 1000, 2000);
+        // Premium active cycle (3d ago, inside [baseNow-4d, baseNow+3d)) -> kept
+        writeConv('conv-t12-prem-act', 'claude-sonnet-4-6', baseNow - 3 * DAY, 3000);
+        // Other model outside 7d rolling fallback (9d ago) -> filtered out
+        writeConv('conv-t12-other-old', 'custom-local-model-x', baseNow - 9 * DAY, 4000);
+        // Other model inside 7d rolling fallback (1d ago) -> kept
+        writeConv('conv-t12-other-act', 'custom-local-model-x', baseNow - 1 * DAY, 5000);
+
+        process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = agyDir12;
+        process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = dataDir12;
+        const addr12d = mockLsInt.address();
+        process.env.ANTIGRAVITY_LS_ADDRESS = `http://127.0.0.1:${addr12d.port}`;
+        process.env.ANTIGRAVITY_CSRF_TOKEN = 'task12-int-csrf';
+        clearLsCache();
+
+        const router12 = createRouter({ version: '0.1.13' });
+        const ins1 = await router12.handleInsights({ range: 'weekly_quota' });
+        assert.equal(ins1.status, 200);
+        const idsAll = ins1.body.sessions.map(s => s.id).sort();
+        assert.deepEqual(
+          idsAll,
+          ['conv-t12-gem-act', 'conv-t12-other-act', 'conv-t12-prem-act'],
+          'multi-cycle weekly_quota must filter out Gemini old cycle and >7d other slice while keeping active pools'
+        );
+        assert.equal(ins1.body.weeklyQuota.hasDistinctResets, true);
+        assert.equal(ins1.body.weeklyQuota.cycleStartMs, null);
+        assert.equal(ins1.body.weeklyQuota.cycleEndMs, null);
+
+        // ETag rev must invalidate when window7d.resetAt changes even if remainingPct & KPI are unchanged
+        const rev1 = ins1.body.rev;
+        assert.ok(rev1);
+        mockQuotaMode = 'staggered_v2';
+        clearLsCache();
+        const ins2 = await router12.handleInsights({ range: 'weekly_quota', rev: rev1 });
+        assert.notEqual(ins2.body.unchanged, true, 'resetAt change with same remainingPct & KPI must not return unchanged:true');
+        assert.notEqual(ins2.body.rev, rev1, 'ETag rev must change when window7d.resetAt changes');
+
+        // Untouched pool isolation: Premium untouched must exclude conv-t12-prem-act in both all and premium modes
+        mockQuotaMode = 'premium_untouched';
+        clearLsCache();
+        const insUntouchedAll = await router12.handleInsights({ range: 'weekly_quota' });
+        assert.ok(!insUntouchedAll.body.sessions.some(s => s.id === 'conv-t12-prem-act'), 'untouched premium history must be isolated in all mode');
+        const insUntouchedPrem = await router12.handleInsights({ range: 'weekly_quota', quotaPool: 'premium' });
+        assert.equal(insUntouchedPrem.body.weeklyQuota.untouched, true);
+        assert.equal(insUntouchedPrem.body.sessions.length, 0, 'untouched single pool must return zero sessions');
+        clearLsCache();
+      } finally {
+        if (prevAgy12 === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+        else process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = prevAgy12;
+        if (prevData12 === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+        else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevData12;
+        if (prevLsAddr12d === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+        else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr12d;
+        if (prevLsToken12d === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+        else process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsToken12d;
+        await new Promise((resolve) => mockLsInt.close(resolve));
+        rmSync(t12Tmp, { recursive: true, force: true });
+      }
+
+      // 17e. Static contract checks for i18n.js, insights.js & main.js
+      const i18nSrc12 = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/i18n.js'), 'utf8');
+      const i18nWin12 = {};
+      vm.runInNewContext(i18nSrc12, { window: i18nWin12 });
+      const requiredKeys12 = [
+        'weeklyQuotaMultiCycleBadge',
+        'weeklyQuotaMultiCycleHint',
+        'weeklyQuotaCyclePrefix',
+        'weeklyQuotaFilterActive',
+        'weeklyQuotaFilterCue',
+      ];
+      for (const k of requiredKeys12) {
+        i18nWin12.AGY_CTX.i18n.setLang('zh');
+        const zhVal = i18nWin12.AGY_CTX.i18n.t(k);
+        i18nWin12.AGY_CTX.i18n.setLang('en');
+        const enVal = i18nWin12.AGY_CTX.i18n.t(k);
+        assert.ok(zhVal && zhVal !== k, `i18n.js zh must define ${k}`);
+        assert.ok(enVal && enVal !== k, `i18n.js en must define ${k}`);
+      }
+      const insightsSrc12 = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/views/insights.js'), 'utf8');
+      assert.ok(insightsSrc12.includes('weeklyQuotaMultiCycleBadge'), 'insights.js must use weeklyQuotaMultiCycleBadge');
+      assert.ok(insightsSrc12.includes('formatPoolWeeklyCycle'), 'insights.js must define formatPoolWeeklyCycle');
+      assert.ok(insightsSrc12.includes('computeRangeTitle'), 'insights.js must define computeRangeTitle');
+      assert.ok(insightsSrc12.includes('dsh-quota-cycle'), 'insights.js must render .dsh-quota-cycle');
+      assert.ok(insightsSrc12.includes('dsh-quota-filter-tag'), 'insights.js must render .dsh-quota-filter-tag');
+      const mainSrc12 = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/main.js'), 'utf8');
+      assert.ok(mainSrc12.includes('QUOTA_EXPIRY_FORCE_COOLDOWN_MS'), 'main.js must define QUOTA_EXPIRY_FORCE_COOLDOWN_MS');
+      assert.ok(mainSrc12.includes('hasExpiredInsightsQuota'), 'main.js must define hasExpiredInsightsQuota');
+
+      console.log('[verify] TASK-12 weekly quota multi-cycle, untouched pools, expiry invalidation & ETag OK');
+    }
+
+    // 18. TASK-13: Weekly quota chart/heatmap reconciliation, 5m slice precision, rollover, untouched & UI contracts
+    {
+      const t13Tmp = mkdtempSync(join(tmpdir(), 'agy-task13-int-'));
+      const prevAgy13 = process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+      const prevData13 = process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+      const prevLsAddr13 = process.env.ANTIGRAVITY_LS_ADDRESS;
+      const prevLsToken13 = process.env.ANTIGRAVITY_CSRF_TOKEN;
+
+      const fmtLocalDay = (ms) => {
+        const d = new Date(ms);
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${dd}`;
+      };
+
+      // Use exact 2026-12-13..12-20 / 2026-12-09..12-16 local dates when current clock precedes 2026-12-16,
+      // falling back to relative local dates if run in a later year so tests stay time-proof.
+      const useExactSpecDates = Date.now() < new Date(2026, 11, 16, 0, 0, 0).getTime();
+      const baseAnchor = useExactSpecDates ? new Date(2026, 11, 13, 0, 0, 0) : (() => {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        return d;
+      })();
+      const makeLocalMs = (dayOffset, hour, minute) =>
+        new Date(baseAnchor.getFullYear(), baseAnchor.getMonth(), baseAnchor.getDate() + dayOffset, hour, minute, 0, 0).getTime();
+
+      const gemStartMs = makeLocalMs(0, 6, 55);          // 2026-12-13 06:55
+      const gemEndMs = gemStartMs + WEEKLY_WINDOW_MS;    // 2026-12-20 06:55
+      const premStartMs = makeLocalMs(-4, 7, 32);        // 2026-12-09 07:32
+      const premEndMs = premStartMs + WEEKLY_WINDOW_MS;  // 2026-12-16 07:32
+
+      let quotaMode13 = 'staggered';
+      const mockLs13 = createHttpServer((req, res) => {
+        const ep = (req.url || '').split('/').pop();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (ep === 'RetrieveUserQuotaSummary') {
+          if (quotaMode13 === 'staggered') {
+            res.end(JSON.stringify({
+              groups: [
+                {
+                  displayName: 'Gemini Models',
+                  buckets: [
+                    { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.9, resetTime: new Date(gemEndMs).toISOString() },
+                  ],
+                },
+                {
+                  displayName: 'Claude and GPT models',
+                  buckets: [
+                    { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.7, resetTime: new Date(premEndMs).toISOString() },
+                  ],
+                },
+              ],
+            }));
+            return;
+          }
+          if (quotaMode13 === 'rolled_over') {
+            res.end(JSON.stringify({
+              groups: [
+                {
+                  displayName: 'Gemini Models',
+                  buckets: [
+                    { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.99, resetTime: new Date(gemEndMs + WEEKLY_WINDOW_MS).toISOString() },
+                  ],
+                },
+                {
+                  displayName: 'Claude and GPT models',
+                  buckets: [
+                    { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.98, resetTime: new Date(premEndMs + WEEKLY_WINDOW_MS).toISOString() },
+                  ],
+                },
+              ],
+            }));
+            return;
+          }
+          if (quotaMode13 === 'premium_untouched') {
+            res.end(JSON.stringify({
+              groups: [
+                {
+                  displayName: 'Gemini Models',
+                  buckets: [
+                    { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.9, resetTime: new Date(gemEndMs).toISOString() },
+                  ],
+                },
+                {
+                  displayName: 'Claude and GPT models',
+                  buckets: [
+                    { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1 },
+                  ],
+                },
+              ],
+            }));
+            return;
+          }
+          if (quotaMode13 === 'all_untouched') {
+            res.end(JSON.stringify({
+              groups: [
+                {
+                  displayName: 'Gemini Models',
+                  buckets: [
+                    { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 1 },
+                  ],
+                },
+                {
+                  displayName: 'Claude and GPT models',
+                  buckets: [
+                    { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 1 },
+                  ],
+                },
+              ],
+            }));
+            return;
+          }
+        }
+        res.end(JSON.stringify({}));
+      });
+      await new Promise((resolve) => mockLs13.listen(0, '127.0.0.1', resolve));
+
+      try {
+        const agyDir13 = join(t13Tmp, 'agy');
+        const brainDir13 = join(agyDir13, 'brain');
+        const dataDir13 = join(t13Tmp, 'data');
+        mkdirSync(dataDir13, { recursive: true });
+
+        const writeConv13 = (id, steps) => {
+          const logDir = join(brainDir13, id, '.system_generated', 'logs');
+          mkdirSync(logDir, { recursive: true });
+          writeFileSync(
+            join(logDir, 'transcript.jsonl'),
+            steps.map((s) => JSON.stringify(s)).join('\n') + '\n',
+            'utf8'
+          );
+        };
+
+        // 1) Old cycle slice (12/07 12:00) -> outside both pools
+        const oldIso = new Date(makeLocalMs(-6, 12, 0)).toISOString();
+        writeConv13('conv-t13-old', [
+          { step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: oldIso, content: 'old prompt' },
+          { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: oldIso, model: 'gemini-4-neon-high', input_tokens: 9000, cache_read_tokens: 0, output_tokens: 1000, content: 'old reply', tool_calls: [] },
+        ]);
+
+        // 2) Same-hour pre-reset Gemini slice (12/13 06:45, 10 min BEFORE Gemini reset 06:55) with skill/tool/command
+        const preResetIso = new Date(makeLocalMs(0, 6, 45)).toISOString();
+        writeConv13('conv-t13-prereset', [
+          { step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: preResetIso, content: 'run pre-reset check' },
+          {
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            source: 'MODEL',
+            status: 'DONE',
+            created_at: preResetIso,
+            model: 'gemini-4-neon-high',
+            input_tokens: 4000,
+            cache_read_tokens: 0,
+            output_tokens: 500,
+            content: 'pre-reset reply',
+            tool_calls: [
+              { name: 'pre_reset_tool', arguments: '{}' },
+              { name: 'view_file', arguments: JSON.stringify({ AbsolutePath: '/skills/pre-reset-skill/SKILL.md' }) },
+              { name: 'run_command', arguments: JSON.stringify({ CommandLine: 'preresetcmd --check' }) },
+            ],
+          },
+          { step_index: 2, type: 'VIEW_FILE', source: 'TOOL', status: 'DONE', created_at: preResetIso, path: '/skills/pre-reset-skill/SKILL.md' },
+          { step_index: 3, type: 'RUN_COMMAND', source: 'TOOL', status: 'DONE', created_at: preResetIso, command: 'preresetcmd --check', exit_code: 0 },
+        ]);
+
+        // 3) Gemini active cycle slice (12/13 07:15, 20 min AFTER Gemini reset 06:55) -> 2100 billable
+        const gemActIso = new Date(makeLocalMs(0, 7, 15)).toISOString();
+        writeConv13('conv-t13-gem-act', [
+          { step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: gemActIso, content: 'active gemini' },
+          {
+            step_index: 1,
+            type: 'PLANNER_RESPONSE',
+            source: 'MODEL',
+            status: 'DONE',
+            created_at: gemActIso,
+            model: 'gemini-4-neon-high',
+            input_tokens: 2000,
+            cache_read_tokens: 0,
+            output_tokens: 100,
+            content: 'active gemini reply',
+            tool_calls: [
+              { name: 'active_gem_tool', arguments: '{}' },
+            ],
+          },
+        ]);
+
+        // 4) Premium active cycle slice (12/10 10:15, inside 12/09 07:32 -> 12/16 07:32) -> 3200 billable
+        const premActIso = new Date(makeLocalMs(-3, 10, 15)).toISOString();
+        writeConv13('conv-t13-prem-act', [
+          { step_index: 0, type: 'USER_INPUT', source: 'USER', status: 'DONE', created_at: premActIso, content: 'active premium' },
+          { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: premActIso, model: 'claude-sonnet-4-6', input_tokens: 3000, cache_read_tokens: 0, output_tokens: 200, content: 'active premium reply', tool_calls: [] },
+        ]);
+
+        process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = agyDir13;
+        process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = dataDir13;
+        const addr13 = mockLs13.address();
+        process.env.ANTIGRAVITY_LS_ADDRESS = `http://127.0.0.1:${addr13.port}`;
+        process.env.ANTIGRAVITY_CSRF_TOKEN = 'task13-int-csrf';
+        clearLsCache();
+
+        const router13 = createRouter({ version: '0.1.13' });
+        const sumChart = (arr) => (arr || []).reduce((acc, d) => acc + (d.tokens || 0), 0);
+
+        // 18a. Weekly quota bar chart reconciliation (all / gemini / premium)
+        const resAll13 = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'all', force: '1' });
+        assert.equal(resAll13.status, 200);
+        const bodyAll13 = resAll13.body;
+        assert.equal(bodyAll13.chartMeta.mode, 'weekly_quota');
+        const allDates = bodyAll13.chart7Days.map((d) => d.date);
+        const oldDay1 = fmtLocalDay(makeLocalMs(-6, 12, 0)); // 12-07
+        const oldDay2 = fmtLocalDay(makeLocalMs(-5, 12, 0)); // 12-08
+        assert.equal(allDates.includes(oldDay1), false, 'all mode chart7Days must exclude 12-07');
+        assert.equal(allDates.includes(oldDay2), false, 'all mode chart7Days must exclude 12-08');
+        assert.equal(bodyAll13.kpi.billableTokens, 2100 + 3200, 'all mode KPI must equal active Gemini + Premium only');
+        assert.equal(bodyAll13.weeklyQuota.poolUsage.gemini.billableTokens, 2100, 'all mode poolUsage.gemini must equal active Gemini tokens');
+        assert.equal(bodyAll13.weeklyQuota.poolUsage.premium.billableTokens, 3200, 'all mode poolUsage.premium must equal active Premium tokens');
+        assert.equal(sumChart(bodyAll13.chart7Days), bodyAll13.kpi.billableTokens, 'all mode sum(chart7Days.tokens) must equal kpi.billableTokens');
+
+        const resGem13 = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'gemini', force: '1' });
+        const bodyGem13 = resGem13.body;
+        assert.equal(bodyGem13.chartMeta.mode, 'weekly_quota');
+        assert.equal(bodyGem13.chart7Days[0].date, fmtLocalDay(gemStartMs));
+        assert.equal(bodyGem13.chart7Days[bodyGem13.chart7Days.length - 1].date, fmtLocalDay(gemEndMs - 1));
+        if (useExactSpecDates) {
+          assert.equal(bodyGem13.chart7Days[0].date, '2026-12-13');
+          assert.equal(bodyGem13.chart7Days[bodyGem13.chart7Days.length - 1].date, '2026-12-20');
+        }
+        assert.equal(bodyGem13.kpi.billableTokens, 2100);
+        assert.equal(bodyGem13.weeklyQuota.poolUsage.gemini.billableTokens, 2100);
+        assert.equal(bodyGem13.weeklyQuota.poolUsage.premium.billableTokens, 3200, 'single-pool view must keep other pool cycle usage accurate');
+        assert.equal(sumChart(bodyGem13.chart7Days), bodyGem13.kpi.billableTokens, 'gemini mode sum(chart7Days.tokens) must equal kpi.billableTokens');
+
+        const resPrem13 = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'premium', force: '1' });
+        const bodyPrem13 = resPrem13.body;
+        assert.equal(bodyPrem13.chartMeta.mode, 'weekly_quota');
+        assert.equal(bodyPrem13.chart7Days[0].date, fmtLocalDay(premStartMs));
+        assert.equal(bodyPrem13.chart7Days[bodyPrem13.chart7Days.length - 1].date, fmtLocalDay(premEndMs - 1));
+        if (useExactSpecDates) {
+          assert.equal(bodyPrem13.chart7Days[0].date, '2026-12-09');
+          assert.equal(bodyPrem13.chart7Days[bodyPrem13.chart7Days.length - 1].date, '2026-12-16');
+        }
+        assert.equal(bodyPrem13.kpi.billableTokens, 3200);
+        assert.equal(sumChart(bodyPrem13.chart7Days), bodyPrem13.kpi.billableTokens, 'premium mode sum(chart7Days.tokens) must equal kpi.billableTokens');
+
+        // 18b. 5-minute slice precision: same-hour pre-reset skill/tool/command must not leak into new cycle rankings
+        assert.equal(
+          (bodyGem13.rankings.skills || []).some((s) => String(s.name).includes('pre-reset-skill')),
+          false,
+          'pre-reset skill 10m before reset must not leak into new cycle rankings.skills'
+        );
+        assert.equal(
+          (bodyGem13.rankings.tools || []).some((t) => t.name === 'pre_reset_tool'),
+          false,
+          'pre-reset tool 10m before reset must not leak into new cycle rankings.tools'
+        );
+        assert.equal(
+          (bodyGem13.rankings.commands || []).some((c) => String(c.name).includes('preresetcmd')),
+          false,
+          'pre-reset command 10m before reset must not leak into new cycle rankings.commands'
+        );
+        assert.equal(
+          (bodyGem13.rankings.tools || []).some((t) => t.name === 'active_gem_tool'),
+          true,
+          'post-reset active tool must remain in rankings.tools'
+        );
+
+        // 18c. Heatmap inCycle alignment & selectedDay boundary enforcement
+        const outOfCycleCells = (bodyAll13.heatmap56 || []).filter((c) => c.inCycle === false);
+        assert.ok(outOfCycleCells.length > 0, 'heatmap56 must contain out-of-cycle cells');
+        assert.ok(outOfCycleCells.every((c) => c.tokens === 0), 'all out-of-cycle heatmap56 cells must have tokens === 0');
+        const oldHmCell = (bodyAll13.heatmap56 || []).find((c) => c.date === oldDay1);
+        if (oldHmCell) {
+          assert.equal(oldHmCell.inCycle, false);
+          assert.equal(oldHmCell.tokens, 0);
+        }
+        const premDayKey = fmtLocalDay(makeLocalMs(-3, 10, 15));
+        const resDayGem = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'gemini', day: premDayKey });
+        assert.equal(resDayGem.body.kpi.billableTokens, 0, 'day filter under quotaPool=gemini must not pull in premium slices');
+        const resDayPrem = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'premium', day: premDayKey });
+        assert.equal(resDayPrem.body.kpi.billableTokens, 3200, 'day filter under quotaPool=premium must retain matching premium slice');
+        const resDayOld = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'all', day: oldDay1 });
+        assert.equal(resDayOld.body.kpi.billableTokens, 0, 'day filter for out-of-cycle date must stay 0 in weekly_quota mode');
+
+        // 18d. Official weekly quota refresh rollover (+7 days)
+        const revBeforeRollover = bodyAll13.rev;
+        quotaMode13 = 'rolled_over';
+        clearLsCache();
+        const resRolled = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'all', rev: revBeforeRollover });
+        assert.equal(resRolled.status, 200);
+        assert.notEqual(resRolled.body.unchanged, true, 'rollover must invalidate ETag rev');
+        assert.notEqual(resRolled.body.rev, revBeforeRollover);
+        assert.equal(resRolled.body.chartMeta.startDate, fmtLocalDay(premStartMs + WEEKLY_WINDOW_MS));
+        assert.equal(resRolled.body.chartMeta.endDate, fmtLocalDay(gemEndMs + WEEKLY_WINDOW_MS - 1));
+        assert.equal(resRolled.body.chart7Days[0].date, resRolled.body.chartMeta.startDate);
+        assert.equal(resRolled.body.chart7Days[resRolled.body.chart7Days.length - 1].date, resRolled.body.chartMeta.endDate);
+        assert.equal(resRolled.body.kpi.billableTokens, 0, 'old cycle KPI must immediately drop to 0 on rollover');
+        assert.equal(sumChart(resRolled.body.chart7Days), 0, 'old cycle chart7Days must immediately drop to 0 on rollover');
+
+        // 18e. Untouched pool and all-untouched zeroing
+        quotaMode13 = 'premium_untouched';
+        clearLsCache();
+        const resPremUntouched13 = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'premium' });
+        assert.equal(resPremUntouched13.body.weeklyQuota.untouched, true);
+        assert.equal(resPremUntouched13.body.kpi.billableTokens, 0);
+        assert.equal(sumChart(resPremUntouched13.body.chart7Days), 0);
+        assert.equal((resPremUntouched13.body.heatmap56 || []).every((c) => c.tokens === 0), true);
+
+        quotaMode13 = 'all_untouched';
+        clearLsCache();
+        const resAllUntouched13 = await router13.handleInsights({ range: 'weekly_quota', quotaPool: 'all' });
+        assert.equal(resAllUntouched13.body.weeklyQuota.untouched, true);
+        assert.equal(resAllUntouched13.body.kpi.billableTokens, 0);
+        assert.equal(sumChart(resAllUntouched13.body.chart7Days), 0);
+        assert.equal((resAllUntouched13.body.heatmap56 || []).every((c) => c.tokens === 0), true);
+        clearLsCache();
+      } finally {
+        if (prevAgy13 === undefined) delete process.env.AGY_CONTEXT_ANTIGRAVITY_DIR;
+        else process.env.AGY_CONTEXT_ANTIGRAVITY_DIR = prevAgy13;
+        if (prevData13 === undefined) delete process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR;
+        else process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR = prevData13;
+        if (prevLsAddr13 === undefined) delete process.env.ANTIGRAVITY_LS_ADDRESS;
+        else process.env.ANTIGRAVITY_LS_ADDRESS = prevLsAddr13;
+        if (prevLsToken13 === undefined) delete process.env.ANTIGRAVITY_CSRF_TOKEN;
+        else process.env.ANTIGRAVITY_CSRF_TOKEN = prevLsToken13;
+        await new Promise((resolve) => mockLs13.close(resolve));
+        rmSync(t13Tmp, { recursive: true, force: true });
+      }
+
+      // 18f. Static contract checks for i18n.js, insights.js, charts.js & app.css
+      const i18nSrc13 = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/i18n.js'), 'utf8');
+      const i18nWin13 = {};
+      vm.runInNewContext(i18nSrc13, { window: i18nWin13 });
+      for (const k of ['chartWeeklyTitle', 'heatmapWeeklySub', 'weeklyQuotaUntouchedTip', 'chartFutureDay', 'weeklyQuotaCycleUsed']) {
+        i18nWin13.AGY_CTX.i18n.setLang('zh');
+        const zhVal = i18nWin13.AGY_CTX.i18n.t(k);
+        i18nWin13.AGY_CTX.i18n.setLang('en');
+        const enVal = i18nWin13.AGY_CTX.i18n.t(k);
+        assert.ok(zhVal && zhVal !== k, `i18n.js zh must define ${k}`);
+        assert.ok(enVal && enVal !== k, `i18n.js en must define ${k}`);
+      }
+      const insightsSrc13 = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/views/insights.js'), 'utf8');
+      assert.ok(insightsSrc13.includes('chartWeeklyTitle'), 'insights.js must use chartWeeklyTitle');
+      assert.ok(insightsSrc13.includes('heatmapWeeklySub'), 'insights.js must use heatmapWeeklySub');
+      assert.ok(insightsSrc13.includes('weeklyQuotaUntouchedTip'), 'insights.js must use weeklyQuotaUntouchedTip');
+      assert.ok(insightsSrc13.includes('dsh-cycle-chip'), 'insights.js must apply dsh-cycle-chip');
+      const chartsSrc13 = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/charts.js'), 'utf8');
+      assert.ok(chartsSrc13.includes('weeklyMode'), 'charts.js must support weeklyMode option in renderHeatmap56');
+      assert.ok(chartsSrc13.includes('chartFutureDay'), 'charts.js must render chartFutureDay tooltip hint');
+      const appCssSrc13 = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/styles/app.css'), 'utf8');
+      assert.ok(appCssSrc13.includes('.dsh-chip.dsh-cycle-chip'), 'app.css must define .dsh-chip.dsh-cycle-chip with higher specificity than .dsh-chip');
+
+      console.log('[verify] TASK-13 weekly quota chart/heatmap reconciliation, 5m slices, rollover & UI contracts OK');
     }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');

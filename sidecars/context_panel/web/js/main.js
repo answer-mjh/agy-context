@@ -103,6 +103,7 @@
   };
 
   const MAX_SESSION_CACHE = 4;
+  const QUOTA_EXPIRY_FORCE_COOLDOWN_MS = 15_000;
   const sessionCache = new Map();
   const paneDirty = { insights: true, context: true, fleet: true };
   let hoverFetchTimer = null;
@@ -114,6 +115,18 @@
   let manualRefreshing = false;
   let manualRefreshDone = false;
   let refreshDoneTimer = null;
+  let lastQuotaExpiryForceMs = 0;
+
+  function hasExpiredInsightsQuota(data, nowMs = Date.now()) {
+    const pools = data?.quotaOverview?.pools;
+    if (!Array.isArray(pools) || pools.length === 0) return false;
+    for (const pool of pools) {
+      if (!pool || typeof pool !== 'object') continue;
+      if (pool.window5h?.resetAt > 0 && pool.window5h.resetAt <= nowMs) return true;
+      if (pool.window7d?.resetAt > 0 && pool.window7d.resetAt <= nowMs) return true;
+    }
+    return false;
+  }
 
   function qs(obj) {
     const p = new URLSearchParams();
@@ -1562,7 +1575,16 @@
         }
       }
       if (appState.page === 'insights' && !isAuxPane) {
-        loadInsights();
+        const now = Date.now();
+        if (
+          hasExpiredInsightsQuota(appState.insightsData, now) &&
+          now - lastQuotaExpiryForceMs >= QUOTA_EXPIRY_FORCE_COOLDOWN_MS
+        ) {
+          lastQuotaExpiryForceMs = now;
+          loadInsights(true);
+        } else {
+          loadInsights();
+        }
       } else if (appState.page === 'fleet') {
         loadFleet();
       } else if (appState.timeline.pinnedSeq < 0) {

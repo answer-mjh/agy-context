@@ -228,6 +228,7 @@ export function resolveWeeklyQuotaWindow(quotaSummary, requestedPool = 'all', no
       resetTime,
       cycleStartMs,
       cycleEndMs,
+      untouched: Boolean(remainingFraction === 1 && !resetAt),
       fiveHourRemainingPct: fiveHourRemainingFraction != null ? Math.round(fiveHourRemainingFraction * 100) : null,
       fiveHourResetAt,
     });
@@ -246,8 +247,10 @@ export function resolveWeeklyQuotaWindow(quotaSummary, requestedPool = 'all', no
 
   const poolWindows = {};
   for (const p of activePools) {
-    if (p.cycleStartMs && p.cycleEndMs) {
+    if (p.cycleStartMs > 0 && p.cycleEndMs > 0) {
       poolWindows[p.pool] = {
+        label: p.label,
+        resetAt: p.resetAt,
         cycleStartMs: p.cycleStartMs,
         cycleEndMs: p.cycleEndMs,
       };
@@ -255,33 +258,51 @@ export function resolveWeeklyQuotaWindow(quotaSummary, requestedPool = 'all', no
   }
 
   let source = 'fallback_calendar_week';
-  let cycleStartMs;
-  let cycleEndMs;
+  let cycleStartMs = null;
+  let cycleEndMs = null;
   let resetAt = null;
   let resetTime = null;
   let untouched = false;
 
   if (selectedPool !== 'all') {
     const matchingPool = poolMap.get(selectedPool) || null;
-    if (matchingPool && matchingPool.cycleStartMs && matchingPool.cycleEndMs) {
+    if (matchingPool && matchingPool.cycleStartMs > 0 && matchingPool.cycleEndMs > 0) {
       source = 'official';
       cycleStartMs = matchingPool.cycleStartMs;
       cycleEndMs = matchingPool.cycleEndMs;
       resetAt = matchingPool.resetAt;
       resetTime = matchingPool.resetTime;
+    } else if (matchingPool && matchingPool.untouched === true) {
+      source = 'official';
+      untouched = true;
+      cycleStartMs = null;
+      cycleEndMs = null;
+      resetAt = null;
+      resetTime = null;
     } else {
       const cal = getCalendarWeekWindow(nowMs);
-      source = matchingPool ? 'official' : 'fallback_calendar_week';
+      source = 'fallback_calendar_week';
       cycleStartMs = cal.cycleStartMs;
       cycleEndMs = cal.cycleEndMs;
-      untouched = Boolean(matchingPool && matchingPool.remainingFraction === 1 && !matchingPool.resetAt);
     }
   } else if (activePools.length > 0) {
     source = 'official';
-    cycleStartMs = Math.min(...activePools.map(p => p.cycleStartMs));
-    cycleEndMs = Math.max(...activePools.map(p => p.cycleEndMs));
-    resetAt = hasDistinctResets ? null : activePools[0].resetAt;
-    resetTime = hasDistinctResets ? null : activePools[0].resetTime;
+    if (hasDistinctResets) {
+      cycleStartMs = null;
+      cycleEndMs = null;
+      resetAt = null;
+      resetTime = null;
+    } else {
+      cycleStartMs = activePools[0].cycleStartMs;
+      cycleEndMs = activePools[0].cycleEndMs;
+      resetAt = activePools[0].resetAt;
+      resetTime = activePools[0].resetTime;
+    }
+  } else if (pools.length > 0 && pools.every(p => p.untouched)) {
+    source = 'official';
+    untouched = true;
+    cycleStartMs = null;
+    cycleEndMs = null;
   } else {
     const cal = getCalendarWeekWindow(nowMs);
     source = 'fallback_calendar_week';
