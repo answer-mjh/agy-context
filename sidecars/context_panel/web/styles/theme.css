@@ -27,6 +27,27 @@
   --bar-token: #5b9bf8;
   --bar-cost: #34d399;
 
+  /* Ranking Palette (Theme-Aware Defaults) */
+  --rank-1: #0d9488;
+  --rank-2: #4f46e5;
+  --rank-3: #d97706;
+  --rank-4: #db2777;
+  --rank-5: #2563eb;
+  --rank-6: #16a34a;
+  --rank-7: #9333ea;
+  --rank-8: #ea580c;
+  --rank-skills: #4f46e5;
+  --rank-tools: #d97706;
+  --rank-cmds: #d97706;
+
+  /* Timeline Flag Semantic Colors (Theme-Aware Defaults) */
+  --flag-compaction: #059669;
+  --flag-skill: #7c3aed;
+  --flag-model: #0284c7;
+  --flag-error: #dc2626;
+  --flag-slowest: #b45309;
+  --flag-growth: #c2410c;
+
   /* Unified Radius Scale */
   --radius-xs: 4px;
   --radius-sm: 6px;
@@ -74,6 +95,23 @@ body[data-theme="light"] {
   --danger-soft: rgba(225, 29, 72, 0.10);
   --cat-injected: #7c3aed;
   --cat-injected-soft: rgba(124, 58, 237, 0.10);
+  --rank-1: #0d9488;
+  --rank-2: #4f46e5;
+  --rank-3: #d97706;
+  --rank-4: #db2777;
+  --rank-5: #2563eb;
+  --rank-6: #16a34a;
+  --rank-7: #9333ea;
+  --rank-8: #ea580c;
+  --rank-skills: #4f46e5;
+  --rank-tools: #d97706;
+  --rank-cmds: #d97706;
+  --flag-compaction: #059669;
+  --flag-skill: #7c3aed;
+  --flag-model: #0284c7;
+  --flag-error: #dc2626;
+  --flag-slowest: #b45309;
+  --flag-growth: #c2410c;
   --heat-0: #ebeff5;
   --heat-1: #dbeafe;
   --heat-2: #93c5fd;
@@ -132,6 +170,23 @@ body[data-theme="dark"] {
   --danger-soft: rgba(251, 113, 133, 0.15);
   --cat-injected: #a78bfa;
   --cat-injected-soft: rgba(167, 139, 250, 0.15);
+  --rank-1: #14b8a6;
+  --rank-2: #818cf8;
+  --rank-3: #f59e0b;
+  --rank-4: #f472b6;
+  --rank-5: #60a5fa;
+  --rank-6: #34d399;
+  --rank-7: #c084fc;
+  --rank-8: #fb923c;
+  --rank-skills: #818cf8;
+  --rank-tools: #f59e0b;
+  --rank-cmds: #fb923c;
+  --flag-compaction: #34d399;
+  --flag-skill: #a78bfa;
+  --flag-model: #38bdf8;
+  --flag-error: #f87171;
+  --flag-slowest: #fbbf24;
+  --flag-growth: #fb923c;
   --heat-0: #18202f;
   --heat-1: #1e3a5f;
   --heat-2: #1d4ed8;
@@ -190,6 +245,23 @@ body[data-theme="hc"] {
   --danger-soft: rgba(252, 165, 165, 0.22);
   --cat-injected: #c4b5fd;
   --cat-injected-soft: rgba(196, 181, 253, 0.25);
+  --rank-1: #5eead4;
+  --rank-2: #a5b4fc;
+  --rank-3: #fde047;
+  --rank-4: #f9a8d4;
+  --rank-5: #7dd3fc;
+  --rank-6: #4ade80;
+  --rank-7: #d8b4fe;
+  --rank-8: #fdba74;
+  --rank-skills: #a5b4fc;
+  --rank-tools: #fde047;
+  --rank-cmds: #fdba74;
+  --flag-compaction: #4ade80;
+  --flag-skill: #d8b4fe;
+  --flag-model: #7dd3fc;
+  --flag-error: #fca5a5;
+  --flag-slowest: #fde047;
+  --flag-growth: #fdba74;
   --heat-0: #1e293b;
   --heat-1: #0284c7;
   --heat-2: #38bdf8;

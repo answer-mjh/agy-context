@@ -65,6 +65,7 @@
     const lineageIds = [...(lineage.get(agent.id) || [agent.id])].join(',');
     return `
       <div class="fleet-agent-card ${agent.isCurrent ? 'is-current' : ''} ${selected ? 'is-selected' : ''}"
+           role="button" tabindex="0"
            data-agent-id="${escHtml(agent.id)}" data-lineage="${escHtml(lineageIds)}">
         <div class="fleet-agent-head">
           <span class="fleet-status-dot ${agent.running ? 'is-running' : 'is-idle'}"></span>
@@ -136,7 +137,7 @@
       return `
         <button class="fleet-marker kind-${item.kind}" style="left:${pct.toFixed(3)}%"
                 data-task-id="${escHtml(item.taskId || '')}" data-agent-id="${escHtml(agent.id)}"
-                title="${escHtml(`${fmtClock(item.ts)} · ${label} · ${String(item.detail || '').slice(0, 120)}`)}"></button>
+                data-tip="${escHtml(`${fmtClock(item.ts)} · ${label} · ${String(item.detail || '').slice(0, 120)}`)}"></button>
       `;
     }).join('');
     const task = taskByAgent.get(agent.id);
@@ -219,7 +220,7 @@
       <div class="fleet-page">
         <div class="card fleet-summary-card">
           <div class="card-header">
-            <span class="card-title">🚢 ${escHtml(t('fleetSummary'))}</span>
+            <span class="card-title">${AGY.icons.svg('fleet', { size: 14 })} ${escHtml(t('fleetSummary'))}</span>
             <span class="card-subtitle mono">${escHtml(t('fleetFamily'))} ${escHtml(data.rootId ? data.rootId.slice(0, 8) : '')}</span>
           </div>
           <div class="fleet-summary-strip">
@@ -236,7 +237,7 @@
         <div class="grid-fleet-top">
           <div class="card fleet-network-card">
             <div class="card-header">
-              <span class="card-title">🕸 ${escHtml(t('fleetAgentNetwork'))}</span>
+              <span class="card-title">${AGY.icons.svg('network', { size: 14 })} ${escHtml(t('fleetAgentNetwork'))}</span>
               <span class="card-subtitle">${escHtml(t('fleetAgentNetworkHint'))}</span>
             </div>
             ${agents.length <= 1 && tasks.length === 0 ? `
@@ -260,7 +261,7 @@
 
           <div class="card fleet-collab-card">
             <div class="card-header">
-              <span class="card-title">🛰 ${escHtml(t('fleetCollaboration'))}</span>
+              <span class="card-title">${AGY.icons.svg('activity', { size: 14 })} ${escHtml(t('fleetCollaboration'))}</span>
               <span class="card-subtitle">${escHtml(t('fleetCollabHint'))}</span>
             </div>
             <div class="fleet-collab-toolbar">
@@ -286,7 +287,7 @@
 
         <div class="card fleet-tasks-card">
           <div class="card-header">
-            <span class="card-title">✅ ${escHtml(t('fleetTasks'))}</span>
+            <span class="card-title">${AGY.icons.svg('tasks', { size: 14 })} ${escHtml(t('fleetTasks'))}</span>
             <span class="card-subtitle">${escHtml(t('fleetTasksHint'))}</span>
           </div>
           <div class="fleet-filter-row">
@@ -303,7 +304,7 @@
                 const parent = byId.get(task.parentId);
                 const expanded = state.expanded.has(task.id);
                 return `
-                  <div class="fleet-task-card ${expanded ? 'is-open' : ''} ${state.selectedTask === task.id ? 'is-selected' : ''}" data-task-card="${escHtml(task.id)}">
+                  <div class="fleet-task-card ${expanded ? 'is-open' : ''} ${state.selectedTask === task.id ? 'is-selected' : ''}" role="button" tabindex="0" data-task-card="${escHtml(task.id)}">
                     <div class="fleet-task-head">
                       <span class="fleet-task-status ${task.status}">${escHtml(task.status === 'completed' ? t('fleetTaskCompleted') : t('fleetTaskInProgress'))}</span>
                       <span class="fleet-task-title">${escHtml(task.title)}</span>
@@ -338,7 +339,7 @@
 
         <div class="card fleet-events-card">
           <div class="card-header">
-            <span class="card-title">📡 ${escHtml(t('fleetEvents'))}</span>
+            <span class="card-title">${AGY.icons.svg('activity', { size: 14 })} ${escHtml(t('fleetEvents'))}</span>
             <span class="card-subtitle">${escHtml(t('fleetEventsHint'))}</span>
           </div>
           <div class="fleet-filter-row">
@@ -358,7 +359,7 @@
                 const expanded = state.expanded.has(`ev-${item.id}`);
                 const label = item.kind === 'delegate' ? t('fleetEventDelegate') : item.kind === 'complete' ? t('fleetEventComplete') : t('fleetEventMessage');
                 return `
-                  <div class="fleet-event-row ${expanded ? 'is-open' : ''}" data-event-row="${escHtml(item.id)}">
+                  <div class="fleet-event-row ${expanded ? 'is-open' : ''}" role="button" tabindex="0" data-event-row="${escHtml(item.id)}">
                     <div class="fleet-event-head">
                       <span class="mono fleet-event-time">${escHtml(fmtClock(item.ts))}</span>
                       <span class="fleet-event-kind kind-${item.kind}">${escHtml(label)}</span>
@@ -402,103 +403,117 @@
       });
     }
 
-    cards.forEach(card => {
-      card.addEventListener('mouseenter', () => {
-        hovered = card.getAttribute('data-agent-id') || '';
-        highlight(hovered);
-        const agent = byId.get(hovered);
-        if (detail && agent) detail.innerHTML = renderAgentDetail(agent, tasks);
-      });
-      card.addEventListener('mouseleave', () => {
-        hovered = '';
-        highlight('');
-        if (detail && selected) detail.innerHTML = renderAgentDetail(selected, tasks);
-      });
-      card.addEventListener('click', (event) => {
-        if (event.target.closest('[data-open-agent]')) return;
-        callbacks?.onSelectAgent?.(card.getAttribute('data-agent-id') || '');
-      });
-    });
+    host.onpointerover = (event) => {
+      const card = event.target?.closest?.('.fleet-agent-card');
+      if (!card || (event.relatedTarget && card.contains(event.relatedTarget))) return;
+      hovered = card.getAttribute('data-agent-id') || '';
+      highlight(hovered);
+      const agent = byId.get(hovered);
+      if (detail && agent) detail.innerHTML = renderAgentDetail(agent, tasks);
+    };
+    host.onpointerout = (event) => {
+      const card = event.target?.closest?.('.fleet-agent-card');
+      if (!card || (event.relatedTarget && card.contains(event.relatedTarget))) return;
+      hovered = '';
+      highlight('');
+      if (detail && selected) detail.innerHTML = renderAgentDetail(selected, tasks);
+    };
 
-    host.querySelectorAll('[data-open-agent]').forEach(btn => {
-      btn.addEventListener('click', (event) => {
+    host.onclick = (event) => {
+      const openBtn = event.target?.closest?.('[data-open-agent]');
+      if (openBtn) {
         event.stopPropagation();
-        callbacks?.onOpenAgent?.(btn.getAttribute('data-open-agent') || '');
-      });
-    });
+        callbacks?.onOpenAgent?.(openBtn.getAttribute('data-open-agent') || '');
+        return;
+      }
+      const agentCard = event.target?.closest?.('.fleet-agent-card');
+      if (agentCard) {
+        callbacks?.onSelectAgent?.(agentCard.getAttribute('data-agent-id') || '');
+        return;
+      }
+      const laneHead = event.target?.closest?.('[data-toggle-lane]');
+      if (laneHead) {
+        callbacks?.onToggleLane?.(laneHead.getAttribute('data-toggle-lane') || '');
+        return;
+      }
+      const orderBtn = event.target?.closest?.('[data-lane-order]');
+      if (orderBtn) {
+        callbacks?.onLaneOrder?.(orderBtn.getAttribute('data-lane-order') || 'asc');
+        return;
+      }
+      const taskFilterBtn = event.target?.closest?.('[data-task-filter]');
+      if (taskFilterBtn) {
+        callbacks?.onTaskFilter?.(taskFilterBtn.getAttribute('data-task-filter') || 'all');
+        return;
+      }
+      const eventFilterBtn = event.target?.closest?.('[data-event-filter]');
+      if (eventFilterBtn) {
+        callbacks?.onEventFilter?.(eventFilterBtn.getAttribute('data-event-filter') || 'all');
+        return;
+      }
+      const toggleTaskBtn = event.target?.closest?.('[data-toggle-task]');
+      if (toggleTaskBtn) {
+        event.stopPropagation();
+        callbacks?.onToggleExpand?.(toggleTaskBtn.getAttribute('data-toggle-task') || '');
+        return;
+      }
+      const taskCard = event.target?.closest?.('[data-task-card]');
+      if (taskCard) {
+        callbacks?.onSelectTask?.(taskCard.getAttribute('data-task-card') || '');
+        return;
+      }
+      const toggleEvBtn = event.target?.closest?.('[data-toggle-event]');
+      if (toggleEvBtn) {
+        event.stopPropagation();
+        callbacks?.onToggleExpand?.(`ev-${toggleEvBtn.getAttribute('data-toggle-event') || ''}`);
+        return;
+      }
+      const evRow = event.target?.closest?.('[data-event-row]');
+      if (evRow) {
+        callbacks?.onSelectEvent?.(evRow.getAttribute('data-event-row') || '');
+        return;
+      }
+      if (event.target?.closest?.('[data-more-events]')) {
+        callbacks?.onMoreEvents?.();
+        return;
+      }
+      const marker = event.target?.closest?.('.fleet-marker');
+      if (marker) {
+        callbacks?.onSelectTask?.(marker.getAttribute('data-task-id') || '');
+      }
+    };
 
-    host.querySelectorAll('[data-toggle-lane]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onToggleLane?.(btn.getAttribute('data-toggle-lane') || ''));
-    });
-
-    host.querySelectorAll('[data-lane-order]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onLaneOrder?.(btn.getAttribute('data-lane-order') || 'asc'));
-    });
-
-    const laneSearch = host.querySelector('#fleet-lane-search');
-    if (laneSearch) {
-      laneSearch.addEventListener('input', () => {
-        const value = laneSearch.value;
+    host.oninput = (event) => {
+      const target = event.target;
+      if (!target) return;
+      if (target.id === 'fleet-lane-search') {
+        const value = target.value;
+        const start = target.selectionStart;
+        const end = target.selectionEnd;
         callbacks?.onLaneQuery?.(value);
-        const pos = value.length;
         const next = host.querySelector('#fleet-lane-search');
-        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
-      });
-    }
-
-    host.querySelectorAll('[data-task-filter]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onTaskFilter?.(btn.getAttribute('data-task-filter') || 'all'));
-    });
-
-    host.querySelectorAll('[data-event-filter]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onEventFilter?.(btn.getAttribute('data-event-filter') || 'all'));
-    });
-
-    const eventSearch = host.querySelector('#fleet-event-search');
-    if (eventSearch) {
-      eventSearch.addEventListener('input', () => {
-        const value = eventSearch.value;
+        if (next) {
+          next.focus();
+          const s = typeof start === 'number' ? Math.min(start, next.value.length) : next.value.length;
+          const e = typeof end === 'number' ? Math.min(end, next.value.length) : s;
+          next.setSelectionRange(s, e);
+        }
+        return;
+      }
+      if (target.id === 'fleet-event-search') {
+        const value = target.value;
+        const start = target.selectionStart;
+        const end = target.selectionEnd;
         callbacks?.onEventQuery?.(value);
-        const pos = value.length;
         const next = host.querySelector('#fleet-event-search');
-        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
-      });
-    }
-
-    host.querySelectorAll('[data-task-card]').forEach(card => {
-      card.addEventListener('click', (event) => {
-        if (event.target.closest('[data-open-agent]') || event.target.closest('[data-toggle-task]')) return;
-        callbacks?.onSelectTask?.(card.getAttribute('data-task-card') || '');
-      });
-    });
-    host.querySelectorAll('[data-toggle-task]').forEach(btn => {
-      btn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        callbacks?.onToggleExpand?.(btn.getAttribute('data-toggle-task') || '');
-      });
-    });
-
-    host.querySelectorAll('[data-event-row]').forEach(row => {
-      row.addEventListener('click', (event) => {
-        if (event.target.closest('[data-toggle-event]')) return;
-        const id = row.getAttribute('data-event-row') || '';
-        callbacks?.onSelectEvent?.(id);
-      });
-    });
-    host.querySelectorAll('[data-toggle-event]').forEach(btn => {
-      btn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        callbacks?.onToggleExpand?.(`ev-${btn.getAttribute('data-toggle-event') || ''}`);
-      });
-    });
-
-    host.querySelectorAll('[data-more-events]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onMoreEvents?.());
-    });
-
-    host.querySelectorAll('.fleet-marker').forEach(marker => {
-      marker.addEventListener('click', () => callbacks?.onSelectTask?.(marker.getAttribute('data-task-id') || ''));
-    });
+        if (next) {
+          next.focus();
+          const s = typeof start === 'number' ? Math.min(start, next.value.length) : next.value.length;
+          const e = typeof end === 'number' ? Math.min(end, next.value.length) : s;
+          next.setSelectionRange(s, e);
+        }
+      }
+    };
   }
 
   AGY.views = AGY.views || {};

@@ -9,16 +9,7 @@
   ];
 
   function renderThemeIconSvg(mode) {
-    if (mode === 'dark') {
-      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z"/></svg>';
-    }
-    if (mode === 'light') {
-      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>';
-    }
-    if (mode === 'hc') {
-      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2V2.4Z" fill="currentColor" stroke="none"/></svg>';
-    }
-    return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.6" width="12" height="8.4" rx="1.6"/><path d="M5.5 13.4h5M8 11v2.4"/></svg>';
+    return AGY.icons.svg(`theme-${mode || 'auto'}`, { size: 13 });
   }
 
   function fmtUpdateCheckedAt(ms) {
@@ -80,7 +71,7 @@
     return `
       <div class="update-card" id="settings-update-card">
         <div class="update-card-head">
-          <span class="update-card-title"><span class="update-card-icon">⟳</span>${escHtml(t('updateTitle'))}</span>
+          <span class="update-card-title"><span class="update-card-icon">${AGY.icons.svg('refresh', { size: 13 })}</span>${escHtml(t('updateTitle'))}</span>
           <span class="update-badge ${badgeClass}">${badgeText}</span>
         </div>
         <div class="update-meta-row">
@@ -189,7 +180,7 @@
       <div class="hud-card" id="settings-hud-card">
         <div class="update-card-head">
           <span class="update-card-title">
-            <span class="update-card-icon">◎</span>
+            <span class="update-card-icon">${AGY.icons.svg('target', { size: 13 })}</span>
             ${escHtml(t('hudTitle'))}
             <span class="hud-beta-tag">${escHtml(t('hudBeta'))}</span>
           </span>
@@ -222,6 +213,7 @@
   function renderSettingsDrawer(container, prefs, isOpen, callbacks) {
     const { t, escHtml } = AGY.i18n;
     container.className = `drawer-backdrop ${isOpen ? 'open' : ''}`;
+    container.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     if (!isOpen) {
       container.innerHTML = '';
       return;
@@ -249,10 +241,10 @@
     }).join('');
 
     container.innerHTML = `
-      <div class="drawer-panel" id="settings-drawer-panel">
+      <div class="drawer-panel" id="settings-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="settings-drawer-title" tabindex="-1">
         <div class="card-header">
-          <span class="card-title">${escHtml(t('settingsTitle'))}</span>
-          <button class="btn btn-sm" id="pref-close">${escHtml(t('close'))}</button>
+          <span class="card-title" id="settings-drawer-title">${escHtml(t('settingsTitle'))}</span>
+          <button class="btn btn-sm" id="pref-close" type="button">${escHtml(t('close'))}</button>
         </div>
 
         ${renderUpdateSection(callbacks?.update || {})}

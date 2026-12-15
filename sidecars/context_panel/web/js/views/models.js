@@ -134,7 +134,7 @@
       const byModelCost = byModel.reduce((acc, row) => acc + (Number(row.cost) || 0), 0) + (compaction?.cost || 0);
       const totalCost = Number.isFinite(modelUsage?.totalCost) ? modelUsage.totalCost : byModelCost;
 
-      titleHtml = `<span class="card-title">◈ ${escHtml(t('modelUsageTitle'))}</span><span class="pill mono">${byModel.length}</span>`;
+      titleHtml = `<span class="card-title">${AGY.icons.svg('grid', { size: 14 })} ${escHtml(t('modelUsageTitle'))}</span><span class="pill mono">${byModel.length}</span>`;
       metaPillsHtml = `<span class="orch-split-meta-pill is-total">${escHtml(fmtCost(totalCost))}</span>`;
       buildBodyHtml = () => {
         const barItems = [
@@ -182,9 +182,9 @@
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="u-row-wrap">
             <button class="calls-fold-btn" id="models-toggle" type="button" aria-expanded="${!isCollapsed}">
-              <span class="calls-chevron">${isCollapsed ? '▸' : '▾'}</span>
+              <span class="calls-chevron ui-chevron ${isCollapsed ? '' : 'is-open'}">${AGY.icons.svg('chevron-right', { size: 11 })}</span>
               ${titleHtml}
             </button>
           </div>
@@ -210,7 +210,7 @@
         bodyEl.innerHTML = buildBodyHtml();
       }
       if (bodyEl) bodyEl.hidden = isCollapsed;
-      if (chevEl) chevEl.textContent = isCollapsed ? '▸' : '▾';
+      if (chevEl) chevEl.classList.toggle('is-open', !isCollapsed);
       if (foldBtn) foldBtn.setAttribute('aria-expanded', String(!isCollapsed));
       if (actionBtn) actionBtn.textContent = isCollapsed ? t('callsExpand') : t('callsCollapse');
       callbacks?.onToggleCollapse?.(isCollapsed, { silent: true });

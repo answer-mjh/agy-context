@@ -137,9 +137,9 @@
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="u-row-wrap">
             <button class="calls-fold-btn" id="cmd-toggle" type="button" aria-expanded="${!isCollapsed}">
-              <span class="calls-chevron">${isCollapsed ? '▸' : '▾'}</span>
+              <span class="calls-chevron ui-chevron ${isCollapsed ? '' : 'is-open'}">${AGY.icons.svg('chevron-right', { size: 11 })}</span>
               <span class="card-title">${escHtml(t('cmdsTitle'))}</span>
             </button>
             <span class="pill mono">${data.summary.total}</span>
@@ -177,17 +177,21 @@
       }
       if (bodyEl) bodyEl.hidden = isCollapsed;
       if (filtersEl) filtersEl.hidden = isCollapsed;
-      if (chevEl) chevEl.textContent = isCollapsed ? '▸' : '▾';
+      if (chevEl) chevEl.classList.toggle('is-open', !isCollapsed);
       if (foldBtn) foldBtn.setAttribute('aria-expanded', String(!isCollapsed));
       if (actionBtn) actionBtn.textContent = isCollapsed ? t('callsExpand') : t('callsCollapse');
       callbacks?.onToggleCollapse?.(isCollapsed, { silent: true });
     };
-    container.querySelector('#cmd-toggle')?.addEventListener('click', toggleHandler);
-    container.querySelector('#cmd-fold-action')?.addEventListener('click', toggleHandler);
-
-    container.querySelectorAll('[data-cstatus]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onChangeStatus?.(btn.getAttribute('data-cstatus')));
-    });
+    container.onclick = (e) => {
+      if (e.target?.closest?.('#cmd-toggle, #cmd-fold-action')) {
+        toggleHandler();
+        return;
+      }
+      const statusBtn = e.target?.closest?.('[data-cstatus]');
+      if (statusBtn) {
+        callbacks?.onChangeStatus?.(statusBtn.getAttribute('data-cstatus'));
+      }
+    };
 
     if (bodyBuilt) {
       bindBody(container.querySelector('.cmd-body'));

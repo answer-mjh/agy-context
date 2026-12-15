@@ -2,7 +2,8 @@
   const AGY = (global.AGY_CTX = global.AGY_CTX || {});
 
   const RANK_DOT_COLORS = [
-    '#14b8a6', '#6366f1', '#f59e0b', '#ec4899', '#3b82f6', '#22c55e', '#a855f7', '#f97316',
+    'var(--rank-1)', 'var(--rank-2)', 'var(--rank-3)', 'var(--rank-4)',
+    'var(--rank-5)', 'var(--rank-6)', 'var(--rank-7)', 'var(--rank-8)',
   ];
 
   function fmtCycleStamp(ms) {
@@ -229,7 +230,11 @@
       return '';
     }
 
-    return `<span class="dsh-runway-pill ${cls}" title="${escHtml(tip)}">${escHtml(label)}${recTag}</span>`;
+    return `<span class="dsh-runway-pill ${cls}" data-tip="${escHtml(tip)}">${escHtml(label)}${recTag}</span>`;
+  }
+
+  function svgIcon(name, opts) {
+    return AGY.icons && typeof AGY.icons.svg === 'function' ? AGY.icons.svg(name, opts) : '';
   }
 
   function renderQuotaOverviewStrip(quotaOverview, weeklyQuota, filters, isWeeklyMode, isZh) {
@@ -268,10 +273,10 @@
             <span class="pill mono dsh-acct-pill" title="${escHtml(account.planName || account.userTierName)}">${escHtml(t('quotaPlanLabel'))}: ${escHtml(account.userTierName || account.planName)}</span>
           ` : ''}
           ${account && account.totalCredits !== null ? `
-            <span class="pill mono dsh-acct-pill is-credits" title="${escHtml((account.credits || []).map(c => `${isZh ? c.labelZh : c.labelEn}: ${fmtCredits(c.creditAmount)}`).join('\n'))}">✦ ${escHtml(t('quotaCreditsLabel'))}: ${escHtml(fmtCredits(account.totalCredits))}</span>
+            <span class="pill mono dsh-acct-pill is-credits" data-tip="${escHtml((account.credits || []).map(c => `${isZh ? c.labelZh : c.labelEn}: ${fmtCredits(c.creditAmount)}`).join('\n'))}">${svgIcon('sparkles', { size: 12 })} ${escHtml(t('quotaCreditsLabel'))}: ${escHtml(fmtCredits(account.totalCredits))}</span>
           ` : ''}
           ${renewal ? `
-            <button class="pill mono dsh-acct-pill dsh-acct-btn" id="ins-open-billing-settings" title="${escHtml(t('quotaRenewalTip').replace('{day}', String(renewal.billingDay)) + ` (${renewal.nextRenewalDate})`)}">
+            <button class="pill mono dsh-acct-pill dsh-acct-btn" id="ins-open-billing-settings" data-tip="${escHtml(t('quotaRenewalTip').replace('{day}', String(renewal.billingDay)) + ` (${renewal.nextRenewalDate})`)}">
               ${escHtml(renewal.daysUntilRenewal === 0 ? t('quotaRenewalToday') : `${renewal.daysUntilRenewal}${isZh ? '' : ' '}${t('quotaRenewalIn')}`)}
             </button>
           ` : (account ? `
@@ -288,7 +293,7 @@
       const dirLabel = dirMode === 'used' ? t('quotaDirUsed') : t('quotaDirRemaining');
       const pctText = v.displayPct != null ? `${dirLabel} ${v.displayPct}%` : '--';
       const barPct = v.displayPct != null ? Math.max(0, Math.min(100, v.displayPct)) : 0;
-      const barColor = remPct == null ? 'var(--ink-muted)' : remPct >= 50 ? 'var(--good)' : remPct >= 20 ? '#f59e0b' : 'var(--danger)';
+      const barColor = remPct == null ? 'var(--ink-muted)' : remPct >= 50 ? 'var(--good)' : remPct >= 20 ? 'var(--warn)' : 'var(--danger)';
 
       const countdown = v.resetAt && v.resetAt > Date.now() ? fmtCountdown(v.resetAt) : '';
       const resetStamp = v.resetAt ? fmtCycleStamp(v.resetAt) : '';
@@ -323,7 +328,7 @@
       ].filter(Boolean).join('\n');
 
       return `
-        <div class="dsh-quota-card ${isWeeklyMode ? 'is-clickable' : ''} ${isActiveFilter ? 'active' : ''}"${clickAttr} title="${escHtml(tipLines)}">
+        <div class="dsh-quota-card ${isWeeklyMode ? 'is-clickable' : ''} ${isActiveFilter ? 'active' : ''}"${clickAttr}${isWeeklyMode ? ' role="button" tabindex="0"' : ''} data-tip="${escHtml(tipLines)}">
           <div class="dsh-quota-card-top">
             <span class="dsh-quota-pool-title">
               <span class="dsh-quota-dot ${dotClass}"></span>
@@ -404,7 +409,7 @@
                 const col = barColor || RANK_DOT_COLORS[idx % RANK_DOT_COLORS.length];
                 const isAct = activeKey && activeKey === it.name;
                 return `
-                  <div class="dsh-rank-item ${isAct ? 'active' : ''}" data-${dataAttr}="${escHtml(it.name)}" title="${escHtml(it.name)}">
+                  <div class="dsh-rank-item ${isAct ? 'active' : ''}" role="button" tabindex="0" data-${dataAttr}="${escHtml(it.name)}" title="${escHtml(it.name)}">
                     <div class="dsh-rank-top">
                       <span class="dsh-rank-label">
                         <span class="dsh-rank-dot" style="background:${col}"></span>
@@ -516,7 +521,7 @@
       s.checkedText ? `${t('updateLastCheck')} ${s.checkedText}` : t('updateNeverChecked'),
     ].filter(Boolean);
     return `
-      <button class="dsh-chip dsh-chip-btn dsh-ver-chip ${s.badgeClass}" id="ins-update-chip" title="${escHtml(tipParts.join(' · '))}">
+      <button class="dsh-chip dsh-chip-btn dsh-ver-chip ${s.badgeClass}" id="ins-update-chip" data-tip="${escHtml(tipParts.join('\n'))}">
         <span class="dsh-ver-dot ${s.badgeClass}"></span>
         ${verText ? `<span class="mono">${escHtml(verText)}</span>` : ''}
         ${s.chipLabel ? `<span class="dsh-ver-state">${escHtml(s.chipLabel)}</span>` : ''}
@@ -635,7 +640,7 @@
 
     const dateSpanLabel = computeRangeLabel(range, filters.day, weeklyQuota);
     const dateSpanTitleText = computeRangeTitle(range, weeklyQuota);
-    const dateSpanTitle = dateSpanTitleText ? ` title="${escHtml(dateSpanTitleText)}"` : '';
+    const dateSpanTitle = dateSpanTitleText ? ` data-tip="${escHtml(dateSpanTitleText)}"` : '';
     const isWeeklyView = range === 'weekly_quota';
     const chartMeta = data.chartMeta || null;
     const chartTitleText = isWeeklyView ? t('chartWeeklyTitle') : t('chart7Title');
@@ -669,10 +674,10 @@
       <div class="dsh-ins-header">
         <div class="dsh-ins-title-group">
           <span class="dsh-page-title">${escHtml(t('navInsights'))}</span>
-          <button class="dsh-chip dsh-chip-btn" id="ins-open-settings">⚙ ${escHtml(t('pluginSettings'))}</button>
+          <button class="dsh-chip dsh-chip-btn" id="ins-open-settings">${svgIcon('settings', { size: 12 })} ${escHtml(t('pluginSettings'))}</button>
           ${renderVersionChip(callbacks?.update || {})}
           <span class="dsh-chip mono dsh-cycle-chip"${dateSpanTitle}>${escHtml(dateSpanLabel)}</span>
-          ${filters.day ? `<button class="dsh-chip dsh-chip-btn" id="ins-clear-day" style="color:var(--accent)">✕ ${escHtml(filters.day)}</button>` : ''}
+          ${filters.day ? `<button class="dsh-chip dsh-chip-btn u-accent" id="ins-clear-day">${svgIcon('close', { size: 11 })} ${escHtml(filters.day)}</button>` : ''}
         </div>
         <div class="nav-tabs">
           ${[
@@ -695,7 +700,7 @@
             <div class="dsh-kpi-val">${kpi.sessionsCount || 0}</div>
             <div class="dsh-kpi-sub">${escHtml(t('dshSubTotal'))} ${data.totalSessionsAll || 0}${kpi.subagentsCount > 0 ? ` · +${kpi.subagentsCount} ${escHtml(t('dshSubAgents'))}` : ''}</div>
           </div>
-          <div class="dsh-kpi-card"${kpi.subagentBillableTokens > 0 ? ` title="${escHtml(t('dshSubAgentRollupTip').replace('{count}', String(kpi.subagentsCount || 0)).replace('{tokens}', fmtTokens(kpi.subagentBillableTokens)).replace('{cost}', fmtCost(kpi.subagentCost || 0)).replace('{totalTokens}', fmtTokens(kpi.billableTokens || 0)).replace('{totalCost}', fmtCost(kpi.cost || 0)))}"` : ''}>
+          <div class="dsh-kpi-card"${kpi.subagentBillableTokens > 0 ? ` data-tip="${escHtml(t('dshSubAgentRollupTip').replace('{count}', String(kpi.subagentsCount || 0)).replace('{tokens}', fmtTokens(kpi.subagentBillableTokens)).replace('{cost}', fmtCost(kpi.subagentCost || 0)).replace('{totalTokens}', fmtTokens(kpi.billableTokens || 0)).replace('{totalCost}', fmtCost(kpi.cost || 0)))}"` : ''}>
             <div class="dsh-kpi-label">${escHtml(t('kpiBillable'))}</div>
             <div class="dsh-kpi-val">${escHtml(fmtTokens(kpi.billableTokens))}</div>
             <div class="dsh-kpi-sub">${escHtml(t('dshSubTurns'))} ${kpi.turnsCount || 0}${kpi.subagentsCount > 0 ? ` · +${escHtml(fmtTokens(kpi.subagentBillableTokens))} ${escHtml(t('dshSubAgents'))}` : ''}</div>
@@ -724,22 +729,22 @@
         </div>
 
         <!-- 7-Day Usage Bar Chart -->
-        <div class="card" style="justify-content:space-between">
+        <div class="card u-between">
           <div class="card-header">
-            <span class="card-title">▤ ${escHtml(chartTitleText)}</span>
+            <span class="card-title">${svgIcon('chart-bar', { size: 14 })} ${escHtml(chartTitleText)}</span>
             ${chartSubText ? `<span class="card-subtitle mono">${escHtml(chartSubText)}</span>` : ''}
           </div>
           <div class="chart-wrap" id="ins-chart7"></div>
-          <div class="legend-row" style="justify-content:center;font-size:11px">
+          <div class="legend-row u-center u-fs11">
             <span class="legend-item"><span class="legend-swatch" style="background:var(--bar-token)"></span>Token</span>
             <span class="legend-item"><span class="legend-swatch" style="background:var(--bar-cost)"></span>${escHtml(t('kpiCost'))} (${escHtml(t('chart7Sub'))})</span>
           </div>
         </div>
 
         <!-- 8-Week Activity Heatmap -->
-        <div class="card" style="justify-content:space-between">
+        <div class="card u-between">
           <div class="card-header">
-            <span class="card-title">◔ ${escHtml(t('heatmapTitle'))}</span>
+            <span class="card-title">${svgIcon('pie', { size: 14 })} ${escHtml(t('heatmapTitle'))}</span>
             <div class="filter-bar" style="gap:5px">
               <span class="card-subtitle">${escHtml(isWeeklyView ? t('heatmapWeeklySub') : t('heatmapSub'))}</span>
               <div class="nav-tabs">
@@ -765,7 +770,7 @@
       <div class="dsh-donut-row">
         <div class="card">
           <div class="card-header">
-            <span class="card-title">⛁ ${escHtml(t('compDonutTitle'))}</span>
+            <span class="card-title">${svgIcon('layers', { size: 14 })} ${escHtml(t('compDonutTitle'))}</span>
             <span class="card-subtitle mono">${escHtml(t('cacheHit'))} ${escHtml(fmtPct(kpi.cacheHitRate, 2))}</span>
           </div>
           <div id="ins-token-donut"></div>
@@ -773,9 +778,9 @@
 
         <div class="card">
           <div class="card-header">
-            <span class="card-title">◷ ${escHtml(t('timingStatsTitle'))}</span>
+            <span class="card-title">${svgIcon('clock', { size: 14 })} ${escHtml(t('timingStatsTitle'))}</span>
             <span class="card-subtitle">${escHtml(t('sessionCumulative'))}</span>
-            <span class="card-subtitle mono" style="cursor:help" title="${escHtml(speedTitle)}">${escHtml(t('outputSpeed'))} ${timing.outputTokensPerSec || 0} tok/s</span>
+            <span class="card-subtitle mono u-help" role="button" tabindex="0" data-tip="${escHtml(speedTitle)}" data-popover="ins-speed" data-popover-title="${escHtml(t('outputSpeed'))}" data-popover-body="${escHtml(speedTitle)}" aria-expanded="false">${escHtml(t('outputSpeed'))} ${timing.outputTokensPerSec || 0} tok/s</span>
           </div>
           <div id="ins-timing-donut"></div>
         </div>
@@ -784,7 +789,7 @@
       <!-- Row 3: 4-Column Distribution Row (Projects | Skills | Tools | Commands) -->
       <div class="dsh-rank-4">
         ${renderDshRankCard({
-          icon: '❐',
+          icon: svgIcon('copy', { size: 14 }),
           title: t('rankProjects'),
           subtitle: isZh ? `${projects.length} 个项目 · ${fmtTokens(kpi.billableTokens)}` : `${projects.length} projects · ${fmtTokens(kpi.billableTokens)}`,
           items: projects,
@@ -793,34 +798,34 @@
           valueFmt: (it) => `×${it.count} · ${escHtml(fmtTokens(it.tokens))}`,
         })}
         ${renderDshRankCard({
-          icon: '✦',
+          icon: svgIcon('sparkles', { size: 14 }),
           title: t('rankSkills'),
           subtitle: isZh ? `${skills.length} 个技能 · ${fmtCompactCount(totalSkillLoads)} 次加载` : `${skills.length} skills · ${fmtCompactCount(totalSkillLoads)}`,
           items: skills,
           activeKey: filters.skill,
           dataAttr: 'rskill',
-          barColor: '#6366f1',
+          barColor: 'var(--rank-skills)',
           valueFmt: (it) => `×${escHtml(fmtCompactCount(it.count))}`,
         })}
         ${renderDshRankCard({
-          icon: '⟨/⟩',
+          icon: svgIcon('code', { size: 14 }),
           title: t('rankTools'),
           subtitle: isZh ? `${tools.length} 个工具 · ${fmtCompactCount(totalToolCallsRank)} 次调用` : `${tools.length} tools · ${fmtCompactCount(totalToolCallsRank)}`,
           items: tools,
           activeKey: filters.tool,
           dataAttr: 'rtool',
-          barColor: '#f59e0b',
+          barColor: 'var(--rank-tools)',
           valueFmt: (it) => `×${escHtml(fmtCompactCount(it.count))}`,
         })}
         ${renderDshRankCard({
-          icon: '>_',
+          icon: svgIcon('terminal', { size: 14 }),
           title: t('rankCommands'),
           subtitle: isZh ? `${cmds.length} 个程序 · ${fmtCompactCount(totalCmdExecs)} 次执行` : `${cmds.length} cmds · ${fmtCompactCount(totalCmdExecs)}`,
           items: cmds,
           activeKey: filters.cmd,
           dataAttr: 'rcmd',
-          barColor: '#f59e0b',
-          valueFmt: (it) => `×${escHtml(fmtCompactCount(it.count))}${it.failed ? ` · <span style="color:var(--danger)">${it.failed}!</span>` : ''}`,
+          barColor: 'var(--rank-cmds)',
+          valueFmt: (it) => `×${escHtml(fmtCompactCount(it.count))}${it.failed ? ` · <span class="u-danger">${it.failed}!</span>` : ''}`,
         })}
       </div>
 
@@ -872,20 +877,20 @@
                     .replace('{totalCost}', fmtCost(displayCost))
                   : '';
                 return `
-                <div class="session-card" data-open-session="${escHtml(s.id)}">
+                <div class="session-card" role="button" tabindex="0" data-open-session="${escHtml(s.id)}">
                   <div class="session-card-title" title="${escHtml(s.title)}">${escHtml(s.title)}</div>
                   <div class="session-card-meta">
                     <span class="pill">${escHtml(s.workspaceName)}</span>
                     <span class="mono">${escHtml(fmtRelativeTime(s.lastMs))}</span>
                   </div>
                   ${AGY.charts.renderCompositionBarHtml(s.latestComposition, { mini: true })}
-                  <div class="session-card-meta mono"${familyTip ? ` title="${escHtml(familyTip)}"` : ''}>
+                  <div class="session-card-meta mono"${familyTip ? ` data-tip="${escHtml(familyTip)}"` : ''}>
                     <span>${escHtml(fmtTokens(displayTokens))} tok</span>
                     <span>${escHtml(fmtPct(s.cacheHitRate, 0))} cache</span>
-                    <span style="color:var(--good)">${escHtml(fmtCost(displayCost))}</span>
+                    <span class="u-good">${escHtml(fmtCost(displayCost))}</span>
                     <span>${s.turnsCount}T</span>
                   </div>
-                  ${hasSubs ? `<div class="session-card-subline mono" title="${escHtml(familyTip)}">${escHtml(t('dshSubAgentSelf'))} ${escHtml(fmtTokens(s.billableTokens || 0))} + ${s.subagentsCount} ${escHtml(t('dshSubAgents'))} ${escHtml(fmtTokens(s.subagentBillableTokens || 0))}</div>` : ''}
+                  ${hasSubs ? `<div class="session-card-subline mono" data-tip="${escHtml(familyTip)}">${escHtml(t('dshSubAgentSelf'))} ${escHtml(fmtTokens(s.billableTokens || 0))} + ${s.subagentsCount} ${escHtml(t('dshSubAgents'))} ${escHtml(fmtTokens(s.subagentBillableTokens || 0))}</div>` : ''}
                   <div class="session-card-meta">
                     <span class="card-subtitle mono">${escHtml(s.latestModelLabel)}</span>
                     ${(() => {
@@ -908,7 +913,7 @@
                       const text = src === 'unavailable'
                         ? srcLabel
                         : `${pct.toFixed(1)}% · ${fmtTokens(used)} · ${srcLabel}`;
-                      return `<span class="pill mono obs-source-badge ${pillCls}" style="font-size:10px" title="${escHtml(tip)}">${escHtml(text)}</span>`;
+                      return `<span class="pill mono obs-source-badge ${pillCls} u-fs10" data-tip="${escHtml(tip)}">${escHtml(text)}</span>`;
                     })()}
                   </div>
                 </div>
@@ -968,89 +973,8 @@
       });
     }
 
-    // Event bindings
+    // Event bindings (delegated on container + per-card prefetch for session cards)
     bindUpdateCard(container, callbacks);
-
-    container.querySelector('#ins-open-settings')?.addEventListener('click', () => {
-      callbacks?.onOpenSettings?.();
-    });
-
-    container.querySelector('#ins-clear-day')?.addEventListener('click', () => {
-      callbacks?.onFilterChange?.({ day: '' });
-    });
-
-    container.querySelectorAll('[data-irange]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onRangeChange?.(btn.getAttribute('data-irange')));
-    });
-
-    container.querySelectorAll('[data-qpool]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const targetPool = btn.getAttribute('data-qpool') || 'all';
-        const nextPool = targetPool !== 'all' && filters.quotaPool === targetPool ? 'all' : targetPool;
-        callbacks?.onFilterChange?.({ quotaPool: nextPool, day: '' });
-      });
-    });
-
-    container.querySelectorAll('[data-qwin]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        callbacks?.onQuotaPrefChange?.({ quotaWindow: btn.getAttribute('data-qwin') || 'tightest' });
-      });
-    });
-
-    container.querySelectorAll('[data-qdir]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        callbacks?.onQuotaPrefChange?.({ quotaDirection: btn.getAttribute('data-qdir') || 'remaining' });
-      });
-    });
-
-    container.querySelector('#ins-open-billing-settings')?.addEventListener('click', () => {
-      callbacks?.onOpenSettings?.();
-    });
-
-    container.querySelectorAll('[data-hm-metric]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onLocalFilterChange?.({ hmMetric: btn.getAttribute('data-hm-metric') }));
-    });
-
-    container.querySelector('#ins-ws')?.addEventListener('change', (e) => callbacks?.onFilterChange?.({ workspace: e.target.value }));
-    container.querySelector('#ins-sort')?.addEventListener('change', (e) => callbacks?.onFilterChange?.({ sort: e.target.value }));
-
-    const qInput = container.querySelector('#ins-q');
-    if (qInput) {
-      let timer = null;
-      qInput.addEventListener('input', () => {
-        clearTimeout(timer);
-        timer = setTimeout(() => callbacks?.onFilterChange?.({ q: qInput.value }), 180);
-      });
-    }
-
-    container.querySelector('#ins-clear')?.addEventListener('click', () => {
-      callbacks?.onFilterChange?.({ day: '', skill: '', tool: '', cmd: '', workspace: '', q: '', quotaPool: 'all' });
-    });
-
-    container.querySelectorAll('[data-rproj]').forEach(el => {
-      el.addEventListener('click', () => {
-        const v = el.getAttribute('data-rproj');
-        callbacks?.onFilterChange?.({ workspace: filters.workspace === v ? '' : v });
-      });
-    });
-    container.querySelectorAll('[data-rskill]').forEach(el => {
-      el.addEventListener('click', () => {
-        const v = el.getAttribute('data-rskill');
-        callbacks?.onFilterChange?.({ skill: filters.skill === v ? '' : v });
-      });
-    });
-    container.querySelectorAll('[data-rtool]').forEach(el => {
-      el.addEventListener('click', () => {
-        const v = el.getAttribute('data-rtool');
-        callbacks?.onFilterChange?.({ tool: filters.tool === v ? '' : v });
-      });
-    });
-    container.querySelectorAll('[data-rcmd]').forEach(el => {
-      el.addEventListener('click', () => {
-        const v = el.getAttribute('data-rcmd');
-        callbacks?.onFilterChange?.({ cmd: filters.cmd === v ? '' : v });
-      });
-    });
 
     let prefetchTimer = null;
     const clearPrefetchTimer = () => {
@@ -1059,6 +983,81 @@
         prefetchTimer = null;
       }
     };
+
+    container.onclick = (ev) => {
+      const target = ev && ev.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('#ins-open-settings, #ins-open-billing-settings')) {
+        callbacks?.onOpenSettings?.();
+        return;
+      }
+      if (target.closest('#ins-clear-day')) {
+        callbacks?.onFilterChange?.({ day: '' });
+        return;
+      }
+      if (target.closest('#ins-clear')) {
+        callbacks?.onFilterChange?.({ day: '', skill: '', tool: '', cmd: '', workspace: '', q: '', quotaPool: 'all' });
+        return;
+      }
+      const irBtn = target.closest('[data-irange]');
+      if (irBtn) {
+        callbacks?.onRangeChange?.(irBtn.getAttribute('data-irange'));
+        return;
+      }
+      const qpBtn = target.closest('[data-qpool]');
+      if (qpBtn) {
+        const targetPool = qpBtn.getAttribute('data-qpool') || 'all';
+        const nextPool = targetPool !== 'all' && filters.quotaPool === targetPool ? 'all' : targetPool;
+        callbacks?.onFilterChange?.({ quotaPool: nextPool, day: '' });
+        return;
+      }
+      const qwBtn = target.closest('[data-qwin]');
+      if (qwBtn) {
+        callbacks?.onQuotaPrefChange?.({ quotaWindow: qwBtn.getAttribute('data-qwin') || 'tightest' });
+        return;
+      }
+      const qdBtn = target.closest('[data-qdir]');
+      if (qdBtn) {
+        callbacks?.onQuotaPrefChange?.({ quotaDirection: qdBtn.getAttribute('data-qdir') || 'remaining' });
+        return;
+      }
+      const hmBtn = target.closest('[data-hm-metric]');
+      if (hmBtn) {
+        callbacks?.onLocalFilterChange?.({ hmMetric: hmBtn.getAttribute('data-hm-metric') });
+        return;
+      }
+      const rproj = target.closest('[data-rproj]');
+      if (rproj) {
+        const v = rproj.getAttribute('data-rproj');
+        callbacks?.onFilterChange?.({ workspace: filters.workspace === v ? '' : v });
+        return;
+      }
+      const rskill = target.closest('[data-rskill]');
+      if (rskill) {
+        const v = rskill.getAttribute('data-rskill');
+        callbacks?.onFilterChange?.({ skill: filters.skill === v ? '' : v });
+        return;
+      }
+      const rtool = target.closest('[data-rtool]');
+      if (rtool) {
+        const v = rtool.getAttribute('data-rtool');
+        callbacks?.onFilterChange?.({ tool: filters.tool === v ? '' : v });
+        return;
+      }
+      const rcmd = target.closest('[data-rcmd]');
+      if (rcmd) {
+        const v = rcmd.getAttribute('data-rcmd');
+        callbacks?.onFilterChange?.({ cmd: filters.cmd === v ? '' : v });
+      }
+    };
+
+    container.onchange = (ev) => {
+      const target = ev && ev.target;
+      if (!target) return;
+      if (target.id === 'ins-ws') callbacks?.onFilterChange?.({ workspace: target.value });
+      else if (target.id === 'ins-sort') callbacks?.onFilterChange?.({ sort: target.value });
+    };
+
     container.querySelectorAll('[data-open-session]').forEach(card => {
       const convId = card.getAttribute('data-open-session');
       card.addEventListener('pointerenter', () => {
@@ -1077,6 +1076,25 @@
         callbacks?.onOpenSession?.(convId);
       });
     });
+
+    const qInput = container.querySelector('#ins-q');
+    if (qInput) {
+      let timer = null;
+      let composing = false;
+      const scheduleFilter = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => callbacks?.onFilterChange?.({ q: qInput.value }), 180);
+      };
+      qInput.addEventListener('compositionstart', () => { composing = true; });
+      qInput.addEventListener('compositionend', () => {
+        composing = false;
+        scheduleFilter();
+      });
+      qInput.addEventListener('input', () => {
+        if (composing) return;
+        scheduleFilter();
+      });
+    }
   }
 
   AGY.views = AGY.views || {};

@@ -14,12 +14,12 @@
   ];
 
   const FLAG_ICONS = {
-    compaction: { symbol: '⚡', color: '#34d399', i18n: 'flagCompaction' },
-    skill: { symbol: '◆', color: '#a78bfa', i18n: 'flagSkill' },
-    model_switch: { symbol: '⇄', color: '#38bdf8', i18n: 'flagModel' },
-    error: { symbol: '!', color: '#f87171', i18n: 'flagError' },
-    slowest: { symbol: '◷', color: '#fbbf24', i18n: 'flagSlowest' },
-    largest_growth: { symbol: '▲', color: '#fb923c', i18n: 'flagGrowth' },
+    compaction: { icon: 'zap', symbol: '⚡', color: 'var(--flag-compaction)', i18n: 'flagCompaction' },
+    skill: { icon: 'diamond', symbol: '◆', color: 'var(--flag-skill)', i18n: 'flagSkill' },
+    model_switch: { icon: 'swap', symbol: '⇄', color: 'var(--flag-model)', i18n: 'flagModel' },
+    error: { icon: 'alert', symbol: '!', color: 'var(--flag-error)', i18n: 'flagError' },
+    slowest: { icon: 'clock', symbol: '◷', color: 'var(--flag-slowest)', i18n: 'flagSlowest' },
+    largest_growth: { icon: 'trend-up', symbol: '▲', color: 'var(--flag-growth)', i18n: 'flagGrowth' },
   };
 
   function renderCompositionBarHtml(comp, options = {}) {
@@ -91,7 +91,7 @@
       const tokH = Math.max(d.tokens > 0 ? 3 : 0, (d.tokens / maxTok) * plotH);
       const costH = Math.max(d.cost > 0 ? 3 : 0, (d.cost / maxCost) * plotH);
       const label = d.date.slice(5);
-      svg += `<g class="c7-group" data-idx="${idx}" style="cursor:pointer">`;
+      svg += `<g class="c7-group" data-idx="${idx}" role="button" tabindex="0" aria-label="${escHtml(d.date)}" style="cursor:pointer">`;
       if (hasCost) {
         svg += `<rect x="${cx - barW - 1.5}" y="${padT + plotH - tokH}" width="${barW}" height="${tokH}" rx="4" fill="var(--bar-token)"/>`;
         svg += `<rect x="${cx + 1.5}" y="${padT + plotH - costH}" width="${barW}" height="${costH}" rx="4" fill="var(--bar-cost)"/>`;
@@ -116,21 +116,21 @@
     svg += `</svg>`;
     container.innerHTML = svg;
 
-    container.querySelectorAll('.c7-group').forEach(g => {
-      const idx = Number(g.getAttribute('data-idx'));
-      const d = days[idx];
-      g.addEventListener('mousemove', (ev) => {
-        AGY.bridge.showTooltip(
-          ev,
-          `<div style="font-weight:600;margin-bottom:3px">${escHtml(d.date)}</div>` +
-          `<div>Tokens: <b>${escHtml(fmtTokens(d.tokens))}</b></div>` +
-          `<div>Cost: <b>${escHtml(fmtCost(d.cost))}</b></div>` +
-          `<div>Requests: <b>${d.requests}</b></div>` +
-          (d.isFuture ? `<div style="color:var(--ink-muted)">${escHtml(AGY.i18n.t('chartFutureDay'))}</div>` : '')
-        );
-      });
-      g.addEventListener('mouseleave', () => AGY.bridge.hideTooltip());
-    });
+    container.onmousemove = (ev) => {
+      const g = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('.c7-group') : null;
+      if (!g || !container.contains(g)) { AGY.bridge.hideTooltip(); return; }
+      const d = days[Number(g.getAttribute('data-idx'))];
+      if (!d) return;
+      AGY.bridge.showTooltip(
+        ev,
+        `<div class="u-fw600 u-mb3">${escHtml(d.date)}</div>` +
+        `<div>Tokens: <b>${escHtml(fmtTokens(d.tokens))}</b></div>` +
+        `<div>Cost: <b>${escHtml(fmtCost(d.cost))}</b></div>` +
+        `<div>Requests: <b>${d.requests}</b></div>` +
+        (d.isFuture ? `<div class="u-muted">${escHtml(AGY.i18n.t('chartFutureDay'))}</div>` : '')
+      );
+    };
+    container.onmouseleave = () => AGY.bridge.hideTooltip();
   }
 
   /**
@@ -188,28 +188,31 @@
       const sw = isSelected ? 2 : (isInCycle ? 1 : 0);
       const strokeOpacityAttr = !isSelected && isInCycle ? ' stroke-opacity="0.55"' : '';
       const opacityAttr = isOutOfCycle ? ' opacity="0.32"' : '';
-      svg += `<rect class="hm-cell" data-idx="${idx}" x="${x}" y="${y}" width="${cellSize}" height="${cellSize}" rx="4" fill="${levelColor(valOf(c))}" stroke="${stroke}" stroke-width="${sw}"${strokeOpacityAttr}${opacityAttr} style="cursor:pointer"/>`;
+      svg += `<rect class="hm-cell" data-idx="${idx}" role="button" tabindex="0" aria-label="${escHtml(c.date)}" x="${x}" y="${y}" width="${cellSize}" height="${cellSize}" rx="4" fill="${levelColor(valOf(c))}" stroke="${stroke}" stroke-width="${sw}"${strokeOpacityAttr}${opacityAttr} style="cursor:pointer"/>`;
     });
     svg += `</svg>`;
     container.innerHTML = svg;
 
-    container.querySelectorAll('.hm-cell').forEach(rect => {
-      const idx = Number(rect.getAttribute('data-idx'));
-      const c = cells[idx];
-      rect.addEventListener('mousemove', (ev) => {
-        AGY.bridge.showTooltip(
-          ev,
-          `<div style="font-weight:600;margin-bottom:3px">${escHtml(c.date)}</div>` +
-          `<div>Tokens: <b>${escHtml(fmtTokens(c.tokens))}</b></div>` +
-          `<div>Cost: <b>${escHtml(fmtCost(c.cost))}</b></div>` +
-          `<div>Sessions: <b>${c.sessions}</b> · Req: <b>${c.requests}</b></div>`
-        );
-      });
-      rect.addEventListener('mouseleave', () => AGY.bridge.hideTooltip());
-      rect.addEventListener('click', () => {
-        if (onSelectDay) onSelectDay(selectedDay === c.date ? '' : c.date);
-      });
-    });
+    container.onmousemove = (ev) => {
+      const rect = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('.hm-cell') : null;
+      if (!rect || !container.contains(rect)) { AGY.bridge.hideTooltip(); return; }
+      const c = cells[Number(rect.getAttribute('data-idx'))];
+      if (!c) return;
+      AGY.bridge.showTooltip(
+        ev,
+        `<div class="u-fw600 u-mb3">${escHtml(c.date)}</div>` +
+        `<div>Tokens: <b>${escHtml(fmtTokens(c.tokens))}</b></div>` +
+        `<div>Cost: <b>${escHtml(fmtCost(c.cost))}</b></div>` +
+        `<div>Sessions: <b>${c.sessions}</b> · Req: <b>${c.requests}</b></div>`
+      );
+    };
+    container.onmouseleave = () => AGY.bridge.hideTooltip();
+    container.onclick = (ev) => {
+      const rect = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('.hm-cell') : null;
+      if (!rect || !container.contains(rect)) return;
+      const c = cells[Number(rect.getAttribute('data-idx'))];
+      if (c && onSelectDay) onSelectDay(selectedDay === c.date ? '' : c.date);
+    };
   }
 
   /**
@@ -412,13 +415,18 @@
 
     const buildTooltipHtml = (it) => {
       const act = it.actual || {};
-      const fl = (it.flags || []).map(f => FLAG_ICONS[f] ? `${FLAG_ICONS[f].symbol} ${t(FLAG_ICONS[f].i18n)}` : f).join(' · ');
+      const flHtml = (it.flags || []).map(f => {
+        const fm = FLAG_ICONS[f];
+        if (!fm) return escHtml(f);
+        const ic = AGY.icons ? AGY.icons.svg(fm.icon, { size: 11 }) : escHtml(fm.symbol);
+        return `<span class="u-inline-icon">${ic}${escHtml(t(fm.i18n))}</span>`;
+      }).join(' · ');
       return (
-        `<div style="font-weight:600;margin-bottom:4px">${escHtml(getLabel(it))} · ${escHtml(it.modelLabel || it.model || '')}</div>` +
+        `<div class="u-fw600 u-mb4">${escHtml(getLabel(it))} · ${escHtml(it.modelLabel || it.model || '')}</div>` +
         `<div>Total Prompt: <b>${escHtml(fmtTokens(it.composition.total))}</b> (${escHtml(fmtSignedTokens(it.delta.total))})</div>` +
         `<div>Actual: In <b>${escHtml(fmtTokens(act.inputTokens))}</b> · Cache <b>${escHtml(fmtTokens(act.cacheReadTokens))}</b> · Out <b>${escHtml(fmtTokens(act.outputTokens))}</b></div>` +
         `<div>Duration: <b>${escHtml(fmtDuration(it.durationMs))}</b></div>` +
-        (fl ? `<div style="margin-top:4px;color:var(--warn)">${escHtml(fl)}</div>` : '')
+        (flHtml ? `<div class="u-mt4 u-warn">${flHtml}</div>` : '')
       );
     };
 
@@ -466,7 +474,7 @@
           const f = FLAG_ICONS[it.flags[0]];
           if (f) {
             svg += `<line x1="${x}" y1="${padT - 8}" x2="${x}" y2="${padT + plotH}" stroke="${f.color}" stroke-dasharray="2,2" stroke-opacity="0.55"/>`;
-            svg += `<text x="${x}" y="${padT - 11}" text-anchor="middle" font-size="11" fill="${f.color}">${f.symbol}</text>`;
+            svg += AGY.icons ? AGY.icons.svgGroup(f.icon, x - 5, padT - 20, 10, f.color) : `<text x="${x}" y="${padT - 11}" text-anchor="middle" font-size="11" fill="${f.color}">${f.symbol}</text>`;
           }
         }
         svg += `<rect class="tl-hit" data-idx="${idx}" x="${Math.max(padL, x - sliceW / 2)}" y="${padT - 14}" width="${Math.max(6, sliceW)}" height="${plotH + 18}" fill="transparent" style="cursor:pointer"/>`;
@@ -562,7 +570,7 @@
           const f = FLAG_ICONS[it.flags[0]];
           if (f) {
             svg += `<line x1="${cx}" y1="${padT - 8}" x2="${cx}" y2="${padT + plotH}" stroke="${f.color}" stroke-dasharray="2,2" stroke-opacity="0.5"/>`;
-            svg += `<text x="${cx}" y="${padT - 11}" text-anchor="middle" font-size="11" fill="${f.color}">${f.symbol}</text>`;
+            svg += AGY.icons ? AGY.icons.svgGroup(f.icon, cx - 5, padT - 20, 10, f.color) : `<text x="${cx}" y="${padT - 11}" text-anchor="middle" font-size="11" fill="${f.color}">${f.symbol}</text>`;
           }
         }
 
@@ -604,7 +612,7 @@
           const f = FLAG_ICONS[it.flags[0]];
           if (f) {
             svg += `<line x1="${cx}" y1="${padT - 8}" x2="${cx}" y2="${padT + plotH}" stroke="${f.color}" stroke-dasharray="2,2" stroke-opacity="0.5"/>`;
-            svg += `<text x="${cx}" y="${padT - 11}" text-anchor="middle" font-size="11" fill="${f.color}">${f.symbol}</text>`;
+            svg += AGY.icons ? AGY.icons.svgGroup(f.icon, cx - 5, padT - 20, 10, f.color) : `<text x="${cx}" y="${padT - 11}" text-anchor="middle" font-size="11" fill="${f.color}">${f.symbol}</text>`;
           }
         }
 

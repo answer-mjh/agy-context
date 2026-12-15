@@ -194,41 +194,7 @@
       `;
     }
 
-    function bindDetailControls(scope) {
-      scope.querySelectorAll('[data-toggle-raw]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const toggleKey = btn.getAttribute('data-toggle-raw');
-          const itemId = btn.getAttribute('data-raw-item-id') || toggleKey;
-          const catKey = btn.getAttribute('data-raw-cat') || 'tool_results';
-          const rowEl = btn.closest('.browser-item');
-          const isDna = Boolean(rowEl?.hasAttribute('data-dna-row'));
-          const nextRaw = !rawItems.has(toggleKey);
-          callbacks?.onToggleRaw?.(toggleKey, { silent: true });
-          const metaItem = itemById.get(itemId)?.item || {};
-          const detail = callbacks?.getCachedDetail?.(itemId) || null;
-          if (!rowEl || !detail) return;
-          const oldDetail = rowEl.querySelector('.browser-item-detail');
-          if (oldDetail) oldDetail.remove();
-          rowEl.insertAdjacentHTML('beforeend', renderItemDetailHtml(catKey, metaItem, detail, nextRaw, toggleKey, itemId, isDna));
-          const newDetail = rowEl.querySelector('.browser-item-detail');
-          if (newDetail) bindDetailControls(newDetail);
-        });
-      });
-
-      scope.querySelectorAll('[data-copy-item]').forEach(btn => {
-        btn.addEventListener('click', async () => {
-          const itemId = btn.getAttribute('data-copy-item') || '';
-          const field = btn.getAttribute('data-copy-field') || 'body';
-          const txt = getCopyText(itemId, field);
-          const ok = await AGY.bridge.copyText(txt);
-          if (ok) {
-            const orig = btn.textContent;
-            btn.textContent = t('copied');
-            setTimeout(() => { btn.textContent = orig; }, 1200);
-          }
-        });
-      });
-    }
+    function bindDetailControls() {}
 
     async function hydrateItemDetail(rowEl, itemId, catKey, toggleKey, isDna) {
       const detail = await callbacks?.onLoadItemDetail?.(itemId);
@@ -242,47 +208,9 @@
           ? renderItemDetailHtml(catKey, metaItem, detail, rawItems.has(toggleKey), toggleKey, itemId, isDna)
           : `<div class="browser-item-detail"><span class="card-subtitle">—</span></div>`
       );
-      const newDetail = rowEl.querySelector('.browser-item-detail');
-      if (newDetail) bindDetailControls(newDetail);
     }
 
-    function bindItemHeaders(scope) {
-      scope.querySelectorAll('[data-toggle-item]').forEach(head => {
-        head.addEventListener('click', () => {
-          const toggleKey = head.getAttribute('data-toggle-item');
-          const itemId = head.getAttribute('data-item-id') || toggleKey;
-          const catKey = head.getAttribute('data-cat-key') || 'other';
-          const rowEl = head.closest('.browser-item');
-          const chev = head.querySelector('[data-item-chev]');
-          const isDna = Boolean(rowEl?.hasAttribute('data-dna-row'));
-          const willOpen = !openItems.has(toggleKey);
-
-          callbacks?.onToggleItem?.(toggleKey, { silent: true });
-          if (chev) chev.textContent = willOpen ? '▾' : '▸';
-          if (!rowEl) return;
-
-          const existing = rowEl.querySelector('.browser-item-detail');
-          if (!willOpen) {
-            if (existing) existing.remove();
-            return;
-          }
-
-          const cachedDetail = callbacks?.getCachedDetail?.(itemId) || null;
-          if (existing) existing.remove();
-          const metaItem = itemById.get(itemId)?.item || {};
-          rowEl.insertAdjacentHTML(
-            'beforeend',
-            renderItemDetailHtml(catKey, metaItem, cachedDetail, rawItems.has(toggleKey), toggleKey, itemId, isDna)
-          );
-          if (cachedDetail) {
-            const newDetail = rowEl.querySelector('.browser-item-detail');
-            if (newDetail) bindDetailControls(newDetail);
-          } else {
-            void hydrateItemDetail(rowEl, itemId, catKey, toggleKey, isDna);
-          }
-        });
-      });
-    }
+    function bindItemHeaders() {}
 
     function computeVisibleCatItems(cat) {
       let visibleItems = cat.items || [];
@@ -341,13 +269,13 @@
                   : '';
                 return `
                   <div class="browser-item" data-step-idx="${it.stepIndex ?? ''}" data-item-row="${escHtml(it.id)}">
-                    <div class="browser-item-head" data-toggle-item="${escHtml(it.id)}" data-item-id="${escHtml(it.id)}" data-cat-key="${escHtml(cat.key)}">
-                      <span data-item-chev style="color:var(--ink-muted);font-size:10px">${isItemOpen ? '▾' : '▸'}</span>
+                    <div class="browser-item-head" role="button" tabindex="0" data-toggle-item="${escHtml(it.id)}" data-item-id="${escHtml(it.id)}" data-cat-key="${escHtml(cat.key)}">
+                      <span class="ui-chevron u-muted ${isItemOpen ? 'is-open' : ''}" data-item-chev>${AGY.icons.svg('chevron-right', { size: 11 })}</span>
                       ${statusPill}
                       <span class="browser-item-title ${cat.key === 'tool_results' || cat.key === 'tool_defs' ? 'mono' : ''}">${escHtml(it.title || it.toolName || 'Item')}</span>
-                      ${it.source ? `<span class="pill" style="font-size:10px">${escHtml(it.source)}</span>` : ''}
-                      <span class="pill mono" style="font-size:10px">S${it.stepIndex ?? 0}</span>
-                      <span class="mono" style="font-size:11px;color:var(--ink-muted)">~${escHtml(fmtTokens(it.tokens))}</span>
+                      ${it.source ? `<span class="pill u-fs10">${escHtml(it.source)}</span>` : ''}
+                      <span class="pill mono u-fs10">S${it.stepIndex ?? 0}</span>
+                      <span class="mono u-fs11 u-muted">~${escHtml(fmtTokens(it.tokens))}</span>
                     </div>
                     ${isItemOpen ? renderItemDetailHtml(cat.key, it, cachedDetail, isRaw, it.id, it.id, false) : ''}
                   </div>
@@ -358,21 +286,14 @@
       `;
     }
 
-    function bindAssistantKindButtons(scope) {
-      scope.querySelectorAll('[data-akind]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const k = btn.getAttribute('data-akind');
-          callbacks?.onChangeAssistantKind?.(assistantKind === k ? '' : k);
-        });
-      });
-    }
+    function bindAssistantKindButtons() {}
 
     const headerHtml = `
       <div class="card-header">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <div class="u-row-wrap">
           <span class="card-title">${escHtml(t('browserTitle'))}</span>
           <span class="pill mono">${stepData.isLatest ? escHtml(t('latestStep')) : `#${stepData.seq + 1}`}</span>
-          ${stepData.officialFixed ? `<span class="pill" style="color:var(--good)">${escHtml(t('officialSnapshot'))}</span>` : ''}
+          ${stepData.officialFixed ? `<span class="pill u-good">${escHtml(t('officialSnapshot'))}</span>` : ''}
           ${stepData.actual ? `<span class="card-subtitle mono">Prompt ${escHtml(fmtTokens(stepData.actual.totalPromptTokens))}</span>` : ''}
         </div>
         <div class="filter-bar">
@@ -418,13 +339,13 @@
             }
             return `
               <div class="browser-item" data-dna-row="${it.pos}" data-item-row="${escHtml(toggleKey)}">
-                <div class="browser-item-head" data-toggle-item="${escHtml(toggleKey)}" data-item-id="${escHtml(itemId)}" data-cat-key="${escHtml(it.category)}">
-                  <span data-item-chev style="color:var(--ink-muted);font-size:10px">${isOpen ? '▾' : '▸'}</span>
-                  <span class="pill mono" style="font-size:10px">#${it.pos}</span>
+                <div class="browser-item-head" role="button" tabindex="0" data-toggle-item="${escHtml(toggleKey)}" data-item-id="${escHtml(itemId)}" data-cat-key="${escHtml(it.category)}">
+                  <span class="ui-chevron u-muted ${isOpen ? 'is-open' : ''}" data-item-chev>${AGY.icons.svg('chevron-right', { size: 11 })}</span>
+                  <span class="pill mono u-fs10">#${it.pos}</span>
                   <span class="legend-swatch" style="background:${cm.color}"></span>
                   <span class="browser-item-title">${escHtml(it.title)}</span>
-                  <span class="pill mono" style="font-size:10px">S${it.stepIndex}</span>
-                  <span class="mono" style="font-size:11px;color:var(--ink-muted)">~${escHtml(fmtTokens(it.tokens))}</span>
+                  <span class="pill mono u-fs10">S${it.stepIndex}</span>
+                  <span class="mono u-fs11 u-muted">~${escHtml(fmtTokens(it.tokens))}</span>
                 </div>
                 ${isOpen ? renderItemDetailHtml(it.category, it, cachedDetail, rawItems.has(toggleKey), toggleKey, itemId, true) : ''}
               </div>
@@ -444,11 +365,11 @@
 
         bodyHtml += `
           <div class="cat-group" data-cat-group="${cat.key}">
-            <div class="cat-header" data-toggle-cat="${cat.key}">
-              <div style="display:flex;align-items:center;gap:7px;min-width:0">
-                <span data-cat-chev style="color:var(--ink-muted);font-size:10px">${isOpen ? '▼' : '▶'}</span>
+            <div class="cat-header" role="button" tabindex="0" data-toggle-cat="${cat.key}">
+              <div class="u-row-7">
+                <span class="ui-chevron u-muted ${isOpen ? 'is-open' : ''}" data-cat-chev>${AGY.icons.svg('chevron-right', { size: 11 })}</span>
                 <span class="legend-swatch" style="background:${cm.color}"></span>
-                <span style="font-weight:600;font-size:12px">${escHtml(t(cm.i18n))}</span>
+                <span class="u-fw600 u-fs12">${escHtml(t(cm.i18n))}</span>
                 <span class="pill mono">${visibleItems.length}</span>
                 ${renderDeltaBadges(cat)}
               </div>
@@ -467,89 +388,75 @@
 
     container.innerHTML = `<div class="card">${headerHtml}${bodyHtml}</div>`;
 
-    container.querySelectorAll('[data-bview]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onChangeViewMode?.(btn.getAttribute('data-bview')));
-    });
-
-    const baseSel = container.querySelector('#br-baseline');
-    if (baseSel) {
-      baseSel.addEventListener('change', () => callbacks?.onChangeBaseline?.(baseSel.value));
-    }
-
-    const searchInput = container.querySelector('#br-search');
-    if (searchInput) {
-      let searchTimer = null;
-      searchInput.addEventListener('input', () => {
+    let searchTimer = null;
+    container.oninput = (ev) => {
+      if (ev.target && ev.target.id === 'br-search') {
         clearTimeout(searchTimer);
-        searchTimer = setTimeout(() => callbacks?.onSearch?.(searchInput.value), 180);
-      });
-    }
-
-    container.querySelectorAll('[data-toggle-cat]').forEach(el => {
-      el.addEventListener('click', () => {
-        const catKey = el.getAttribute('data-toggle-cat');
-        const groupEl = el.closest('[data-cat-group]');
-        const chev = el.querySelector('[data-cat-chev]');
-        const sortSel = groupEl?.querySelector('[data-cat-sort]');
-        const willOpen = !openCats.has(catKey);
-        callbacks?.onToggleCat?.(catKey, { silent: true });
-
-        if (chev) chev.textContent = willOpen ? '▼' : '▶';
-        if (sortSel) sortSel.hidden = !willOpen;
-        if (!groupEl) return;
-
-        let bodyEl = groupEl.querySelector('.cat-body');
-        if (!willOpen) {
-          if (bodyEl) bodyEl.hidden = true;
-          return;
-        }
-
-        if (bodyEl && catBuilt.has(catKey)) {
-          bodyEl.hidden = false;
-          return;
-        }
-
-        const catObj = categoryByKey.get(catKey);
-        if (!catObj) return;
-        const { visibleItems, kindCounts } = computeVisibleCatItems(catObj);
-        const lazyHydrations = [];
-        groupEl.insertAdjacentHTML('beforeend', renderCategoryBodyHtml(catObj, visibleItems, kindCounts, lazyHydrations));
-        catBuilt.add(catKey);
-        bodyEl = groupEl.querySelector('.cat-body');
-        if (bodyEl) {
-          bindItemHeaders(bodyEl);
-          bindDetailControls(bodyEl);
-          bindAssistantKindButtons(bodyEl);
-          for (const h of lazyHydrations) {
-            const row = bodyEl.querySelector(`[data-item-row="${CSS.escape(h.toggleKey)}"]`);
-            if (row) void hydrateItemDetail(row, h.itemId, h.catKey, h.toggleKey, h.isDna);
-          }
-        }
-      });
-    });
-
-    container.querySelectorAll('[data-cat-sort]').forEach(sel => {
-      sel.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-      sel.addEventListener('click', (ev) => ev.stopPropagation());
-      sel.addEventListener('change', (ev) => {
+        const val = ev.target.value;
+        searchTimer = setTimeout(() => callbacks?.onSearch?.(val), 180);
+      }
+    };
+    container.onchange = (ev) => {
+      const target = ev.target;
+      if (!target) return;
+      if (target.id === 'br-baseline') {
+        callbacks?.onChangeBaseline?.(target.value);
+        return;
+      }
+      if (target.hasAttribute('data-cat-sort')) {
         ev.stopPropagation();
-        callbacks?.onChangeCatSort?.(sel.getAttribute('data-cat-sort'), sel.value);
-      });
-    });
-
-    bindItemHeaders(container);
-    bindDetailControls(container);
-    bindAssistantKindButtons(container);
-
-    for (const h of pendingHydrations) {
-      const row = container.querySelector(`[data-item-row="${CSS.escape(h.toggleKey)}"]`);
-      if (row) void hydrateItemDetail(row, h.itemId, h.catKey, h.toggleKey, h.isDna);
-    }
-
-    // Clicking a DNA ribbon segment opens and scrolls to that item in-place
-    container.querySelectorAll('[data-dna-pos]').forEach(seg => {
-      seg.addEventListener('click', () => {
-        const pos = seg.getAttribute('data-dna-pos');
+        callbacks?.onChangeCatSort?.(target.getAttribute('data-cat-sort'), target.value);
+      }
+    };
+    container.onclick = async (ev) => {
+      const bviewBtn = ev.target?.closest?.('[data-bview]');
+      if (bviewBtn) {
+        callbacks?.onChangeViewMode?.(bviewBtn.getAttribute('data-bview'));
+        return;
+      }
+      if (ev.target?.closest?.('[data-cat-sort]')) {
+        ev.stopPropagation();
+        return;
+      }
+      const toggleRawBtn = ev.target?.closest?.('[data-toggle-raw]');
+      if (toggleRawBtn) {
+        const toggleKey = toggleRawBtn.getAttribute('data-toggle-raw');
+        const itemId = toggleRawBtn.getAttribute('data-raw-item-id') || toggleKey;
+        const catKey = toggleRawBtn.getAttribute('data-raw-cat') || 'tool_results';
+        const rowEl = toggleRawBtn.closest('.browser-item');
+        const isDna = Boolean(rowEl?.hasAttribute('data-dna-row'));
+        const nextRaw = !rawItems.has(toggleKey);
+        callbacks?.onToggleRaw?.(toggleKey, { silent: true });
+        const metaItem = itemById.get(itemId)?.item || {};
+        const detail = callbacks?.getCachedDetail?.(itemId) || null;
+        if (!rowEl || !detail) return;
+        const oldDetail = rowEl.querySelector('.browser-item-detail');
+        if (oldDetail) oldDetail.remove();
+        rowEl.insertAdjacentHTML('beforeend', renderItemDetailHtml(catKey, metaItem, detail, nextRaw, toggleKey, itemId, isDna));
+        return;
+      }
+      const copyBtn = ev.target?.closest?.('[data-copy-item]');
+      if (copyBtn) {
+        const itemId = copyBtn.getAttribute('data-copy-item') || '';
+        const field = copyBtn.getAttribute('data-copy-field') || 'body';
+        const txt = getCopyText(itemId, field);
+        const ok = await AGY.bridge.copyText(txt);
+        if (ok) {
+          const orig = copyBtn.textContent;
+          copyBtn.textContent = t('copied');
+          setTimeout(() => { copyBtn.textContent = orig; }, 1200);
+        }
+        return;
+      }
+      const akindBtn = ev.target?.closest?.('[data-akind]');
+      if (akindBtn) {
+        const k = akindBtn.getAttribute('data-akind');
+        callbacks?.onChangeAssistantKind?.(assistantKind === k ? '' : k);
+        return;
+      }
+      const dnaSeg = ev.target?.closest?.('[data-dna-pos]');
+      if (dnaSeg) {
+        const pos = dnaSeg.getAttribute('data-dna-pos');
         const toggleKey = `dna-${pos}`;
         const row = container.querySelector(`[data-dna-row="${pos}"]`);
         if (row) {
@@ -560,8 +467,81 @@
         } else {
           callbacks?.onOpenDnaPos?.(pos);
         }
-      });
-    });
+        return;
+      }
+      const itemHead = ev.target?.closest?.('[data-toggle-item]');
+      if (itemHead) {
+        const toggleKey = itemHead.getAttribute('data-toggle-item');
+        const itemId = itemHead.getAttribute('data-item-id') || toggleKey;
+        const catKey = itemHead.getAttribute('data-cat-key') || 'other';
+        const rowEl = itemHead.closest('.browser-item');
+        const chev = itemHead.querySelector('[data-item-chev]');
+        const isDna = Boolean(rowEl?.hasAttribute('data-dna-row'));
+        const willOpen = !openItems.has(toggleKey);
+
+        callbacks?.onToggleItem?.(toggleKey, { silent: true });
+        if (chev) chev.classList.toggle('is-open', willOpen);
+        if (!rowEl) return;
+
+        const existing = rowEl.querySelector('.browser-item-detail');
+        if (!willOpen) {
+          if (existing) existing.remove();
+          return;
+        }
+        const cachedDetail = callbacks?.getCachedDetail?.(itemId) || null;
+        if (existing) existing.remove();
+        const metaItem = itemById.get(itemId)?.item || {};
+        rowEl.insertAdjacentHTML(
+          'beforeend',
+          renderItemDetailHtml(catKey, metaItem, cachedDetail, rawItems.has(toggleKey), toggleKey, itemId, isDna)
+        );
+        if (!cachedDetail) {
+          void hydrateItemDetail(rowEl, itemId, catKey, toggleKey, isDna);
+        }
+        return;
+      }
+      const catEl = ev.target?.closest?.('[data-toggle-cat]');
+      if (catEl) {
+        const catKey = catEl.getAttribute('data-toggle-cat');
+        const groupEl = catEl.closest('[data-cat-group]');
+        const chev = catEl.querySelector('[data-cat-chev]');
+        const sortSel = groupEl?.querySelector('[data-cat-sort]');
+        const willOpen = !openCats.has(catKey);
+        callbacks?.onToggleCat?.(catKey, { silent: true });
+
+        if (chev) chev.classList.toggle('is-open', willOpen);
+        if (sortSel) sortSel.hidden = !willOpen;
+        if (!groupEl) return;
+
+        let bodyEl = groupEl.querySelector('.cat-body');
+        if (!willOpen) {
+          if (bodyEl) bodyEl.hidden = true;
+          return;
+        }
+        if (bodyEl && catBuilt.has(catKey)) {
+          bodyEl.hidden = false;
+          return;
+        }
+        const catObj = categoryByKey.get(catKey);
+        if (!catObj) return;
+        const { visibleItems, kindCounts } = computeVisibleCatItems(catObj);
+        const lazyHydrations = [];
+        groupEl.insertAdjacentHTML('beforeend', renderCategoryBodyHtml(catObj, visibleItems, kindCounts, lazyHydrations));
+        catBuilt.add(catKey);
+        bodyEl = groupEl.querySelector('.cat-body');
+        if (bodyEl) {
+          for (const h of lazyHydrations) {
+            const row = bodyEl.querySelector(`[data-item-row="${CSS.escape(h.toggleKey)}"]`);
+            if (row) void hydrateItemDetail(row, h.itemId, h.catKey, h.toggleKey, h.isDna);
+          }
+        }
+      }
+    };
+
+    for (const h of pendingHydrations) {
+      const row = container.querySelector(`[data-item-row="${CSS.escape(h.toggleKey)}"]`);
+      if (row) void hydrateItemDetail(row, h.itemId, h.catKey, h.toggleKey, h.isDna);
+    }
   }
 
   AGY.views = AGY.views || {};

@@ -8,6 +8,7 @@
   --hud-track: rgba(255, 255, 255, 0.16);
   --hud-ring-neutral: #d4d4d8;
   --hud-accent: #38bdf8;
+  --hud-accent-ink: #09090b;
   --hud-good: #4ade80;
   --hud-warn: #f59e0b;
   --hud-danger: #f87171;
@@ -26,9 +27,10 @@
   --hud-chart-cache: #22c55e;
   --hud-chart-mean: rgba(161, 161, 170, 0.5);
   color: var(--hud-ink);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  font-family: var(--font-sans-host, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", Inter, Roboto, sans-serif);
 }
 .hud-wrap[data-theme="light"] {
+  --hud-accent-ink: #ffffff;
   --hud-ink: #18181b;
   --hud-muted: #71717a;
   --hud-subtle: #a1a1aa;
@@ -56,6 +58,7 @@
   --hud-chart-mean: rgba(113, 113, 122, 0.45);
 }
 .hud-wrap[data-theme="hc"] {
+  --hud-accent-ink: #000000;
   --hud-ink: #ffffff;
   --hud-muted: #e4e4e7;
   --hud-subtle: #d4d4d8;
@@ -333,7 +336,7 @@
 }
 .pop-mode-btn.is-active {
   background: var(--hud-accent);
-  color: #ffffff;
+  color: var(--hud-accent-ink, #ffffff);
 }
 .pop-summary {
   display: flex;

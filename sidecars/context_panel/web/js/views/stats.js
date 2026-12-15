@@ -155,7 +155,7 @@
         ttlInfo.lastCallAt ? `${t('callsColTime')}: ${ttlInfo.lastCallAt}` : '',
         missParts.length > 0 ? `${t('cacheMissBreakdown')}: ${missParts.join(' · ')}` : '',
       ].filter(Boolean).join('\n');
-      ttlBadgeHtml = `<span class="cache-ttl-badge ${ttlCls} mono" title="${escHtml(ttlTip)}">${escHtml(ttlLabel)} ${escHtml(elapsedText)}</span>`;
+      ttlBadgeHtml = `<span class="cache-ttl-badge ${ttlCls} mono" data-cache-ttl-ms="${Number(ttlInfo.lastCallMs)}" data-cache-warn="${warnSec}" data-cache-expire="${expireSec}" data-tip="${escHtml(ttlTip)}">${escHtml(ttlLabel)} ${escHtml(elapsedText)}</span>`;
     }
     const speedLines = [
       tm.speedSource === 'streaming' ? t('speedTooltipStreaming') : t('speedTooltipEstimated'),
@@ -229,25 +229,20 @@
       ? `${(reqsCount / turnsCount).toFixed(1)}/${isZh ? '轮' : 't'}`
       : '';
     const skillsSubText = skillsCount > 0 ? (isZh ? '已加载' : 'Loaded') : t('noRecords');
-    const userSubText = userInputsCount > 0 ? (isZh ? '查看 ↗' : 'View ↗') : t('noRecords');
+    const userSubTextHtml = userInputsCount > 0
+      ? `${escHtml(isZh ? '查看' : 'View')} ${AGY.icons.svg('arrow-up-right', { size: 11 })}`
+      : escHtml(t('noRecords'));
 
-    const iconTurnsSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 6.5A4.75 4.75 0 0 0 4.3 4.3L3 5.5"/><path d="M3 2.8v2.7h2.7"/><path d="M3.5 9.5a4.75 4.75 0 0 0 8.2 2.2L13 10.5"/><path d="M13 13.2v-2.7h-2.7"/></svg>';
-    const iconStepsSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5 13.5 5.5 8 8.5 2.5 5.5 8 2.5Z"/><path d="M2.5 8.5 8 11.5l5.5-3"/><path d="M2.5 11.5 8 14.5l5.5-3"/></svg>';
-    const iconSkillsSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6 8 2.2Z"/></svg>';
-    const iconUserSvg = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13 4.2A1.7 1.7 0 0 0 11.3 2.5H4.7A1.7 1.7 0 0 0 3 4.2v5.1A1.7 1.7 0 0 0 4.7 11h.3v2.5L8 11h3.3A1.7 1.7 0 0 0 13 9.3V4.2Z"/></svg>';
+    const iconTurnsSvg = AGY.icons.svg('refresh', { size: 16 });
+    const iconStepsSvg = AGY.icons.svg('layers', { size: 16 });
+    const iconSkillsSvg = AGY.icons.svg('sparkles', { size: 16 });
+    const iconUserSvg = AGY.icons.svg('message', { size: 16 });
 
-    container.innerHTML = `
-      <!-- Row 1: Context Stats (Left) + Plugin Info (Right) -->
-      <div class="dsh-sess-top">
-        <div class="card">
-          <div class="card-header">
-            <span class="card-title">⛁ ${escHtml(t('contextStats'))}</span>
-            <span class="card-subtitle mono">${escHtml(meta.title || '')}</span>
-          </div>
+    const isAux = document.body.getAttribute('data-view') === 'aux';
+    const auxTelemetryOpen = Boolean(callbacks?.auxTelemetryOpen);
 
-          <!-- 9-Tile Unified Stats Strip (4 Telemetry Hero Tiles + 5 Activity Tiles) -->
-          <div class="dsh-stat-strip">
-            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${cacheTone}" data-jump="token-stats" title="${escHtml(cacheTitle)}">
+    const richTilesHtml = `
+            <div class="dsh-stat-tile dsh-stat-tile--rich" role="button" tabindex="0" data-tone="${cacheTone}" data-jump="token-stats" data-tip="${escHtml(cacheTitle)}">
               <div class="dsh-tile-top">
                 <div class="dsh-stat-num" style="color:${cacheColor}">${hasCacheData ? escHtml(fmtPct(cacheRate, 1)) : '—'}</div>
                 ${ttlBadgeHtml}
@@ -261,7 +256,7 @@
               </div>
             </div>
 
-            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${displayedSpeed > 0 ? 'accent' : 'muted'}" data-jump="calls" title="${escHtml(speedTitle)}">
+            <div class="dsh-stat-tile dsh-stat-tile--rich" role="button" tabindex="0" data-tone="${displayedSpeed > 0 ? 'accent' : 'muted'}" data-jump="calls" data-tip="${escHtml(speedTitle)}">
               <div class="dsh-tile-top">
                 <div class="dsh-stat-num" style="color:${displayedSpeed > 0 ? 'var(--accent)' : 'var(--ink-muted)'}">
                   ${displayedSpeed > 0 ? escHtml(String(displayedSpeed)) : '—'}<span class="dsh-tile-unit">tok/s</span>
@@ -278,10 +273,10 @@
               </div>
             </div>
 
-            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${ctxMetrics.tone}" data-jump="current-context" title="${escHtml(ctxTileTitle)}">
+            <div class="dsh-stat-tile dsh-stat-tile--rich" role="button" tabindex="0" data-tone="${ctxMetrics.tone}" data-jump="current-context" data-tip="${escHtml(ctxTileTitle)}">
               <div class="dsh-tile-top">
                 <div class="dsh-stat-num" style="color:${ctxMetrics.barColor}">${ctxMetrics.isUnavailable ? '—' : `${ctxMetrics.usagePct.toFixed(1)}%`}</div>
-                <span class="obs-source-badge ${ctxMetrics.sourceMeta.cls}" title="${escHtml(ctxMetrics.sourceMeta.tip)}">${escHtml(ctxMetrics.sourceMeta.label)}</span>
+                <span class="obs-source-badge ${ctxMetrics.sourceMeta.cls}" data-tip="${escHtml(ctxMetrics.sourceMeta.tip)}">${escHtml(ctxMetrics.sourceMeta.label)}</span>
               </div>
               <div class="dsh-tile-visual">
                 <div class="dsh-tile-bar"><div class="dsh-tile-fill" style="width:${ctxClampedPct.toFixed(1)}%;background:${ctxMetrics.barColor}"></div></div>
@@ -292,7 +287,7 @@
               </div>
             </div>
 
-            <div class="dsh-stat-tile dsh-stat-tile--rich" data-tone="${hasBillableTokens ? 'purple' : 'muted'}" data-jump="token-stats" title="${escHtml(tokenUsageTitle)}">
+            <div class="dsh-stat-tile dsh-stat-tile--rich" role="button" tabindex="0" data-tone="${hasBillableTokens ? 'purple' : 'muted'}" data-jump="token-stats" data-tip="${escHtml(tokenUsageTitle)}">
               <div class="dsh-tile-top">
                 <div class="dsh-stat-num" style="color:${hasBillableTokens ? 'var(--cat-injected)' : 'var(--ink-muted)'}">${hasBillableTokens ? escHtml(fmtTokens(billableTotal)) : '—'}</div>
                 ${hasBillableTokens ? `<span class="dsh-token-cost-badge mono">${escHtml(fmtCost(cs.cost || 0))}</span>` : ''}
@@ -310,8 +305,9 @@
                 <span class="dsh-stat-lbl">${escHtml(t('tokenUsageLabel'))}</span>
                 <span class="dsh-tile-sub mono">${escHtml(tokenUsageSub)}</span>
               </div>
-            </div>
+            </div>`;
 
+    const miniTilesHtml = `
             <div class="dsh-stat-tile dsh-stat-tile--mini" data-tone="good" title="${escHtml(`${t('turns')}: ${turnsCount}${turnsSubText ? ` · ${t('activeDuration')} ${turnsSubText}` : ''}`)}">
               <div class="dsh-tile-top">
                 <div class="dsh-stat-num" style="color:var(--good)">${turnsCount}</div>
@@ -323,7 +319,7 @@
               </div>
             </div>
 
-            <div class="dsh-stat-tile dsh-stat-tile--mini" data-tone="accent" data-jump="calls" title="${escHtml(`${t('requests')}: ${reqsCount}${stepsSubText ? ` (${stepsSubText})` : ''}`)}">
+            <div class="dsh-stat-tile dsh-stat-tile--mini" role="button" tabindex="0" data-tone="accent" data-jump="calls" title="${escHtml(`${t('requests')}: ${reqsCount}${stepsSubText ? ` (${stepsSubText})` : ''}`)}">
               <div class="dsh-tile-top">
                 <div class="dsh-stat-num" style="color:var(--accent)">${reqsCount}</div>
                 <span class="dsh-tile-icon" aria-hidden="true">${iconStepsSvg}</span>
@@ -345,18 +341,18 @@
               </div>
             </div>
 
-            <div class="dsh-stat-tile dsh-stat-tile--mini" data-tone="good" data-jump="user" title="${escHtml(`${t('userInputsLabel')}: ${userInputsCount}`)}">
+            <div class="dsh-stat-tile dsh-stat-tile--mini" role="button" tabindex="0" data-tone="good" data-jump="user" title="${escHtml(`${t('userInputsLabel')}: ${userInputsCount}`)}">
               <div class="dsh-tile-top">
                 <div class="dsh-stat-num" style="color:var(--good)">${userInputsCount}</div>
                 <span class="dsh-tile-icon" aria-hidden="true">${iconUserSvg}</span>
               </div>
               <div class="dsh-tile-foot">
                 <span class="dsh-stat-lbl">${escHtml(t('userInputsLabel'))}</span>
-                <span class="dsh-tile-sub">${escHtml(userSubText)}</span>
+                <span class="dsh-tile-sub u-inline-icon">${userSubTextHtml}</span>
               </div>
             </div>
 
-            <div class="dsh-stat-tile dsh-stat-tile--mini dsh-stat-tile--events" data-tone="${evTone}" data-jump="events" title="${escHtml(`${t('ctxEventsLabel')}: ${t('evInjection')} ${evInj} / ${t('evCompaction')} ${evComp} / ${t('evError')} ${evErr}`)}">
+            <div class="dsh-stat-tile dsh-stat-tile--mini dsh-stat-tile--events" role="button" tabindex="0" data-tone="${evTone}" data-jump="events" title="${escHtml(`${t('ctxEventsLabel')}: ${t('evInjection')} ${evInj} / ${t('evCompaction')} ${evComp} / ${t('evError')} ${evErr}`)}">
               <div class="dsh-ev-pills">
                 <span class="dsh-ev-pill is-good ${evInj > 0 ? '' : 'is-zero'}">
                   <i class="dsh-ev-dot" aria-hidden="true"></i>
@@ -378,8 +374,43 @@
                 <span class="dsh-stat-lbl">${escHtml(t('ctxEventsLabel'))}</span>
                 <span class="dsh-tile-sub mono">${escHtml(t('dshSubTotal'))} ${evTotal}</span>
               </div>
-            </div>
+            </div>`;
+
+    const statsTopHtml = isAux ? `
+      <div class="card aux-hero-card">
+        <div class="card-header">
+          <span class="card-title">${AGY.icons.svg('layers', { size: 14 })} ${escHtml(t('contextStats'))}</span>
+          <span class="card-subtitle mono">${escHtml(meta.title || '')}</span>
+        </div>
+        <div class="dsh-stat-strip aux-hero-strip">${richTilesHtml}</div>
+      </div>
+      <details class="aux-telemetry-details" id="aux-telemetry-details"${auxTelemetryOpen ? ' open' : ''}>
+        <summary class="aux-telemetry-summary">
+          <span class="ui-chevron u-muted">${AGY.icons.svg('chevron-right', { size: 11 })}</span>
+          <span>${escHtml(t('auxDetailedTelemetry'))}</span>
+          <span class="mono aux-telemetry-meta">${turnsCount}T · ${reqsCount} req · ${escHtml(fmtCost(cs.cost || 0))}</span>
+        </summary>
+        <div class="aux-telemetry-body">
+          <div class="dsh-sess-top">
+            <div class="card">
+              <div class="dsh-stat-strip">${miniTilesHtml}</div>
+    ` : `
+      <!-- Row 1: Context Stats (Left) + Plugin Info (Right) -->
+      <div class="dsh-sess-top">
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">${AGY.icons.svg('layers', { size: 14 })} ${escHtml(t('contextStats'))}</span>
+            <span class="card-subtitle mono">${escHtml(meta.title || '')}</span>
           </div>
+
+          <!-- 9-Tile Unified Stats Strip (4 Telemetry Hero Tiles + 5 Activity Tiles) -->
+          <div class="dsh-stat-strip">
+            ${richTilesHtml}
+            ${miniTilesHtml}
+          </div>
+    `;
+
+    container.innerHTML = statsTopHtml + `
 
           <!-- Detailed Metadata Grid (Left: I/O + Tools + Commands | Right: Model & Billing) -->
           <div class="dsh-meta-grid">
@@ -457,7 +488,7 @@
               <div class="dsh-meta-head">
                 <span style="display:inline-flex;align-items:center;gap:5px">
                   ${escHtml(t('modelBilling'))}
-                  <span class="hint-badge" title="${escHtml(pricingTitle)}">?</span>
+                  <button type="button" class="hint-badge" data-popover="pricing" data-popover-title="${escHtml(t('pricingHint'))}" data-popover-body="${escHtml(`${modelDisplay}\nIn: $${p.inputPerM}/1M · Cache: $${p.cacheReadPerM}/1M · Out: $${p.outputPerM}/1M${p.isFallback ? ' (fallback)' : ''}`)}" data-tip="${escHtml(pricingTitle)}" aria-expanded="false">?</button>
                 </span>
                 <span class="mono">${escHtml(fmtTokens(ts.billableTotal || 0))} / ${escHtml(fmtCost(cs.cost || 0))}</span>
               </div>
@@ -466,14 +497,14 @@
                   <span class="dsh-plugin-key">${escHtml(t('currentModel'))}</span>
                   <span class="dsh-plugin-val mono" title="${escHtml(meta.model || '')}">${escHtml(modelDisplay)}</span>
                 </div>
-                <div class="dsh-plugin-row" style="font-size:11px;color:var(--ink-muted)">
+                <div class="dsh-plugin-row u-fs11 u-muted">
                   <span>In ${escHtml(fmtTokens(ts.inputTokens))} · Cache ${escHtml(fmtTokens(ts.cacheReadTokens))}</span>
                   <span class="mono">Out ${escHtml(fmtTokens(ts.outputTokens))}</span>
                 </div>
                 ${route ? `
-                  <div class="orch-route-pill" data-cross-pool="${route.isCrossPool ? 'true' : 'false'}" title="${escHtml(`${routePlanner} → ${routeExecutor}`)}">
+                  <div class="orch-route-pill" data-cross-pool="${route.isCrossPool ? 'true' : 'false'}" data-tip="${escHtml(`${routePlanner} → ${routeExecutor}`)}">
                     <span class="orch-route-label">${escHtml(t('orchRouteBadge'))}</span>
-                    <span class="orch-route-pair">${escHtml(routePlanner)} <span class="orch-route-arrow" aria-hidden="true">→</span> ${escHtml(routeExecutor)}</span>
+                    <span class="orch-route-pair">${escHtml(routePlanner)} <span class="orch-route-arrow" aria-hidden="true">${AGY.icons.svg('arrow-right', { size: 11 })}</span> ${escHtml(routeExecutor)}</span>
                     ${route.isCrossPool ? `<span class="orch-route-badge">${escHtml(t('orchCrossPool'))}</span>` : ''}
                   </div>
                 ` : ''}
@@ -484,15 +515,15 @@
         </div>
 
         <!-- Right Column: Plugin Info Card -->
-        <div class="card" style="justify-content:space-between">
-          <div style="display:flex;flex-direction:column;gap:10px">
+        <div class="card u-between">
+          <div class="u-col-10">
             <div class="card-header">
-              <span class="card-title">✦ ${escHtml(t('pluginInfo'))}</span>
+              <span class="card-title">${AGY.icons.svg('sparkles', { size: 14 })} ${escHtml(t('pluginInfo'))}</span>
               <span class="pill" style="font-size:10.5px">Antigravity</span>
             </div>
             <div class="dsh-plugin-rows">
               <div class="dsh-plugin-row">
-                <span class="dsh-plugin-key">插件</span>
+                <span class="dsh-plugin-key">${isZh ? '插件' : 'Plugin'}</span>
                 <span class="dsh-plugin-val mono">agy-context (v${escHtml(version)})</span>
               </div>
               <div class="dsh-plugin-row">
@@ -509,13 +540,13 @@
               </div>
               <div class="dsh-plugin-row">
                 <span class="dsh-plugin-key">${escHtml(t('pluginSettings'))}</span>
-                <button class="btn btn-sm" id="ctx-open-settings" style="font-weight:600">${escHtml(t('openPluginSettings'))}</button>
+                <button class="btn btn-sm u-fw600" id="ctx-open-settings">${escHtml(t('openPluginSettings'))}</button>
               </div>
             </div>
             ${fam && fam.agents > 0 ? `
-              <button class="dsh-family-cell" data-jump="fleet" title="${escHtml(t('fleetAgentNetworkHint'))}">
+              <button class="dsh-family-cell" data-jump="fleet" data-tip="${escHtml(t('fleetAgentNetworkHint'))}">
                 <span class="dsh-family-left">
-                  <span class="dsh-family-title">🕸 ${escHtml(t('fleetAgentNetwork'))}</span>
+                  <span class="dsh-family-title">${AGY.icons.svg('network', { size: 13 })} ${escHtml(t('fleetAgentNetwork'))}</span>
                   <span class="card-subtitle">${fam.agents} ${escHtml(t('fleetAgentCount'))} · ${fam.children} ${escHtml(t('fleetChildCount'))}${fam.running > 0 ? ` · ${fam.running} ${escHtml(t('fleetRunning'))}` : ''}</span>
                 </span>
                 <span class="dsh-family-val mono">${escHtml(fmtTokens(fam.billableTokens || 0))}<br/>${escHtml(fmtCost(fam.cost || 0))}</span>
@@ -525,7 +556,7 @@
           ${callbacks?.onGoInsights ? `
           <div style="border-top:1px solid var(--border);padding-top:9px;display:flex;align-items:center;justify-content:space-between;gap:6px">
             <span class="card-subtitle">${isZh ? '全局跨会话汇总' : 'Cross-session summary'}</span>
-            <button class="btn btn-sm" id="ctx-go-insights">${escHtml(t('navInsights'))} →</button>
+            <button class="btn btn-sm" id="ctx-go-insights">${escHtml(t('navInsights'))} ${AGY.icons.svg('arrow-right', { size: 12 })}</button>
           </div>
           ` : ''}
         </div>
@@ -535,10 +566,10 @@
       <div class="dsh-donut-row">
         <div class="card">
           <div class="card-header">
-            <span class="card-title">⛁ ${escHtml(t('tokenStats'))}</span>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="card-title">${AGY.icons.svg('layers', { size: 14 })} ${escHtml(t('tokenStats'))}</span>
+            <div class="u-row-wrap-6">
               ${ttlBadgeHtml}
-              <span class="card-subtitle mono" style="cursor:help" title="${escHtml(cacheTitle)}">${escHtml(t('cacheHit'))} ${escHtml(fmtPct(ts.cacheHitRate, 2))}${tokenCompaction && tokenCompaction.calls > 0 ? ` · ${escHtml(t('tokenSplitCompaction'))} ${tokenCompaction.calls}` : ''}</span>
+              <span class="card-subtitle mono u-help" role="button" tabindex="0" data-tip="${escHtml(cacheTitle)}" data-popover="cache" data-popover-title="${escHtml(t('cacheHit'))}" data-popover-body="${escHtml(cacheTitle)}" aria-expanded="false">${escHtml(t('cacheHit'))} ${escHtml(fmtPct(ts.cacheHitRate, 2))}${tokenCompaction && tokenCompaction.calls > 0 ? ` · ${escHtml(t('tokenSplitCompaction'))} ${tokenCompaction.calls}` : ''}</span>
             </div>
           </div>
           ${tokenPlanner && tokenCompaction && tokenCompaction.calls > 0 ? `
@@ -553,19 +584,20 @@
 
         <div class="card">
           <div class="card-header">
-            <span class="card-title">◷ ${escHtml(t('timingStats'))}</span>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="card-title">${AGY.icons.svg('clock', { size: 14 })} ${escHtml(t('timingStats'))}</span>
+            <div class="u-row-wrap-6">
               <span class="speed-mode-toggle" role="group">
                 <button class="speed-mode-btn ${speedMode === 'decode' ? 'active' : ''}" type="button" data-stats-speed="decode">${escHtml(t('speedModeDecode'))}</button>
                 <button class="speed-mode-btn ${speedMode === 'e2e' ? 'active' : ''}" type="button" data-stats-speed="e2e">${escHtml(t('speedModeE2e'))}</button>
               </span>
-              <span class="card-subtitle mono" style="cursor:help" title="${escHtml(speedTitle)}">${escHtml(t('outputSpeed'))} ${displayedSpeed} tok/s${showAvg ? ` (${escHtml(t('speedAvgShort'))} ${tm.outputTokensPerSec})` : ''}</span>
+              <span class="card-subtitle mono u-help" role="button" tabindex="0" data-tip="${escHtml(speedTitle)}" data-popover="speed" data-popover-title="${escHtml(t('outputSpeed'))}" data-popover-body="${escHtml(speedTitle)}" aria-expanded="false">${escHtml(t('outputSpeed'))} ${displayedSpeed} tok/s${showAvg ? ` (${escHtml(t('speedAvgShort'))} ${tm.outputTokensPerSec})` : ''}</span>
             </div>
           </div>
           <div id="ctx-timing-donut"></div>
           ${AGY.charts.renderTimingRibbonHtml(timeline?.steps || [], tm.totalActiveMs || 0)}
         </div>
       </div>
+      ${isAux ? '</div></details>' : ''}
     `;
 
     // Render Token Donut
@@ -607,28 +639,37 @@
       });
     }
 
-    // Event bindings
-    container.querySelectorAll('[data-jump]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const target = btn.getAttribute('data-jump');
-        callbacks?.onJump?.(target);
-      });
-    });
-
-    container.querySelector('#ctx-open-settings')?.addEventListener('click', () => {
-      callbacks?.onOpenSettings?.();
-    });
-
-    container.querySelector('#ctx-go-insights')?.addEventListener('click', () => {
-      callbacks?.onGoInsights?.();
-    });
-
-    container.querySelectorAll('[data-stats-speed]').forEach(btn => {
-      btn.addEventListener('click', (ev) => {
+    // Event bindings (delegated on container)
+    container.onclick = (ev) => {
+      const target = ev.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('[data-popover]')) return;
+      const speedBtn = target.closest('[data-stats-speed]');
+      if (speedBtn) {
         ev.stopPropagation();
-        callbacks?.onChangeSpeedMode?.(btn.getAttribute('data-stats-speed') || 'decode');
+        callbacks?.onChangeSpeedMode?.(speedBtn.getAttribute('data-stats-speed') || 'decode');
+        return;
+      }
+      if (target.closest('#ctx-open-settings')) {
+        callbacks?.onOpenSettings?.();
+        return;
+      }
+      if (target.closest('#ctx-go-insights')) {
+        callbacks?.onGoInsights?.();
+        return;
+      }
+      const jumpBtn = target.closest('[data-jump]');
+      if (jumpBtn) {
+        callbacks?.onJump?.(jumpBtn.getAttribute('data-jump'));
+      }
+    };
+
+    const auxDetails = container.querySelector('#aux-telemetry-details');
+    if (auxDetails) {
+      auxDetails.addEventListener('toggle', () => {
+        callbacks?.onToggleAuxTelemetry?.(auxDetails.open);
       });
-    });
+    }
   }
 
   function resolveObservationMeta(t, tokenSource, tokenSourceReason) {
@@ -680,7 +721,7 @@
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <span class="card-title">◔ ${escHtml(t('currentContext'))}</span>
+          <span class="card-title">${AGY.icons.svg('pie', { size: 14 })} ${escHtml(t('currentContext'))}</span>
           <span class="card-subtitle mono">${escHtml(modelDisplay)}</span>
         </div>
         <div class="dsh-ctx-head-stats">
@@ -693,9 +734,9 @@
             <span class="card-subtitle">${escHtml(t('ctxUsedLabel'))}</span>
           </div>
         </div>
-        <div class="card-subtitle mono" style="margin-bottom:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <div class="card-subtitle mono u-row-wrap-6 u-mb6">
           <span>${escHtml(t('nativeWindow'))} ${escHtml(fmtTokens(nativeWindow))} · ${isUnavailable ? '—' : `${nativeUsagePct.toFixed(1)}%`}</span>
-          <span class="obs-source-badge ${sourceMeta.cls}" title="${escHtml(sourceMeta.tip)}">${escHtml(sourceMeta.label)}</span>
+          <span class="obs-source-badge ${sourceMeta.cls}" data-tip="${escHtml(sourceMeta.tip)}">${escHtml(sourceMeta.label)}</span>
         </div>
         ${AGY.charts.renderCompositionBarHtml(comp, {
           contextWindow: effectiveWindow,

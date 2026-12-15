@@ -64,18 +64,18 @@
               const isOpen = expanded.has(f.path);
               return `
                 <div class="row-item">
-                  <div class="row-head" style="cursor:pointer" data-toggle-file="${escHtml(f.path)}">
-                    <div style="display:flex;align-items:center;gap:7px;min-width:0;flex:1">
-                      <span data-file-chev style="color:var(--ink-muted);font-size:10px">${isOpen ? '▾' : '▸'}</span>
-                      <span style="font-weight:600;font-size:12px" title="${escHtml(f.path)}">${escHtml(f.name)}</span>
-                      <span class="card-subtitle mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(f.path)}</span>
+                  <div class="row-head u-pointer" role="button" tabindex="0" data-toggle-file="${escHtml(f.path)}">
+                    <div class="u-row-grow">
+                      <span class="ui-chevron u-muted ${isOpen ? 'is-open' : ''}" data-file-chev>${AGY.icons.svg('chevron-right', { size: 11 })}</span>
+                      <span class="u-fw600 u-fs12" title="${escHtml(f.path)}">${escHtml(f.name)}</span>
+                      <span class="card-subtitle mono u-ellipsis">${escHtml(f.path)}</span>
                     </div>
                     <div class="filter-bar">
                       ${f.read > 0 ? `<span class="pill mono">R ${f.read}</span>` : ''}
                       ${f.written > 0 ? `<span class="pill pill-accent mono">W ${f.written}</span>` : ''}
                       ${f.searched > 0 ? `<span class="pill mono">S ${f.searched}</span>` : ''}
                       ${f.images > 0 ? `<span class="pill pill-warn mono">IMG ${f.images}</span>` : ''}
-                      ${(f.addedLines || f.removedLines) ? `<span class="pill mono"><span style="color:var(--good)">+${f.addedLines}</span> <span style="color:var(--danger)">-${f.removedLines}</span></span>` : ''}
+                      ${(f.addedLines || f.removedLines) ? `<span class="pill mono"><span class="u-good">+${f.addedLines}</span> <span class="u-danger">-${f.removedLines}</span></span>` : ''}
                     </div>
                   </div>
                   ${isOpen ? buildOpsHtml(f) : ''}
@@ -123,7 +123,7 @@
           const chev = toggleEl.querySelector('[data-file-chev]');
           const willOpen = !expanded.has(fp);
           callbacks?.onToggleFile?.(fp, { silent: true });
-          if (chev) chev.textContent = willOpen ? '▾' : '▸';
+          if (chev) chev.classList.toggle('is-open', willOpen);
           if (!rowItem) return;
           const existing = rowItem.querySelector('.file-ops-wrap');
           if (!willOpen) {
@@ -150,14 +150,14 @@
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="u-row-wrap">
             <button class="calls-fold-btn" id="fa-toggle" type="button" aria-expanded="${!isCollapsed}">
-              <span class="calls-chevron">${isCollapsed ? '▸' : '▾'}</span>
+              <span class="calls-chevron ui-chevron ${isCollapsed ? '' : 'is-open'}">${AGY.icons.svg('chevron-right', { size: 11 })}</span>
               <span class="card-title">${escHtml(t('filesTitle'))}</span>
             </button>
             <span class="pill mono">${data.totalFiles || 0}</span>
             ${(counts.addedLines || counts.removedLines)
-              ? `<span class="pill mono"><span style="color:var(--good)">+${counts.addedLines}</span> / <span style="color:var(--danger)">-${counts.removedLines}</span></span>`
+              ? `<span class="pill mono"><span class="u-good">+${counts.addedLines}</span> / <span class="u-danger">-${counts.removedLines}</span></span>`
               : ''}
             <span class="card-subtitle">${escHtml(t('filesScopeHint'))}</span>
           </div>
@@ -173,7 +173,7 @@
           </div>
         </div>
 
-        <div class="fa-body"${isCollapsed ? ' hidden' : ''} style="display:flex;flex-direction:column;gap:8px">
+        <div class="fa-body u-col-8"${isCollapsed ? ' hidden' : ''}>
           ${bodyBuilt ? buildBodyHtml() : ''}
         </div>
       </div>
@@ -193,17 +193,21 @@
       }
       if (bodyEl) bodyEl.hidden = isCollapsed;
       if (filtersEl) filtersEl.hidden = isCollapsed;
-      if (chevEl) chevEl.textContent = isCollapsed ? '▸' : '▾';
+      if (chevEl) chevEl.classList.toggle('is-open', !isCollapsed);
       if (foldBtn) foldBtn.setAttribute('aria-expanded', String(!isCollapsed));
       if (actionBtn) actionBtn.textContent = isCollapsed ? t('callsExpand') : t('callsCollapse');
       callbacks?.onToggleCollapse?.(isCollapsed, { silent: true });
     };
-    container.querySelector('#fa-toggle')?.addEventListener('click', toggleHandler);
-    container.querySelector('#fa-fold-action')?.addEventListener('click', toggleHandler);
-
-    container.querySelectorAll('[data-fkind]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onChangeKind?.(btn.getAttribute('data-fkind')));
-    });
+    container.onclick = (e) => {
+      if (e.target?.closest?.('#fa-toggle, #fa-fold-action')) {
+        toggleHandler();
+        return;
+      }
+      const kindBtn = e.target?.closest?.('[data-fkind]');
+      if (kindBtn) {
+        callbacks?.onChangeKind?.(kindBtn.getAttribute('data-fkind'));
+      }
+    };
 
     if (bodyBuilt) {
       bindBody(container.querySelector('.fa-body'));

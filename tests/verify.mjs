@@ -2559,6 +2559,9 @@ async function run() {
         let openedId = '';
         const mockWindow = {
           AGY_CTX: {
+            icons: {
+              svg: (name) => `<svg data-icon="${name}"></svg>`,
+            },
             i18n: {
               t: (k) => k,
               fmtTokens: (n) => String(n || 0),
@@ -3277,6 +3280,27 @@ async function run() {
       assert.ok(appCssSrc13.includes('.dsh-chip.dsh-cycle-chip'), 'app.css must define .dsh-chip.dsh-cycle-chip with higher specificity than .dsh-chip');
 
       console.log('[verify] TASK-13 weekly quota chart/heatmap reconciliation, 5m slices, rollover & UI contracts OK');
+    }
+
+    // 19. UI Polish contracts: focus preservation, dialog/Esc a11y, theme tokens, aux telemetry collapse & HUD font stack
+    {
+      const mainSrcUi = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/main.js'), 'utf8');
+      assert.ok(mainSrcUi.includes('captureFocusState') && mainSrcUi.includes('restoreFocusState'), 'main.js must preserve search focus & selection');
+      assert.ok(mainSrcUi.includes('closeSettingsDrawer') && mainSrcUi.includes("ev.key === 'Escape'"), 'main.js must support Escape key to close settings drawer');
+      const settingsSrcUi = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/views/settings.js'), 'utf8');
+      assert.ok(settingsSrcUi.includes('role="dialog"') && settingsSrcUi.includes('aria-modal="true"'), 'settings.js drawer must expose dialog a11y semantics');
+      const themeSrcUi = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/styles/theme.css'), 'utf8');
+      for (const tok of ['--flag-compaction', '--flag-slowest', '--rank-1', '--rank-skills']) {
+        assert.ok(themeSrcUi.includes(tok), `theme.css must define ${tok}`);
+      }
+      const statsSrcUi = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/js/views/stats.js'), 'utf8');
+      assert.ok(statsSrcUi.includes('aux-telemetry-details') && statsSrcUi.includes('auxDetailedTelemetry'), 'stats.js must collapse secondary telemetry in aux mode');
+      const appCssSrcUi = readFileSync(join(process.cwd(), 'sidecars/context_panel/web/styles/app.css'), 'utf8');
+      assert.ok(appCssSrcUi.includes(':focus-visible'), 'app.css must define unified :focus-visible styles');
+      assert.ok(appCssSrcUi.includes('.aux-telemetry-details'), 'app.css must style .aux-telemetry-details');
+      const hudCssSrcUi = readFileSync(join(process.cwd(), 'sidecars/context_panel/lib/hud/inject.css'), 'utf8');
+      assert.ok(hudCssSrcUi.includes('PingFang SC') && hudCssSrcUi.includes('--hud-accent-ink'), 'HUD inject.css must include CJK font fallback and --hud-accent-ink');
+      console.log('[verify] UI polish contracts (focus, dialog/Esc a11y, theme tokens, aux collapse, HUD font) OK');
     }
 
     console.log('[verify] ALL BACKEND CHECKS PASSED');

@@ -20,7 +20,7 @@
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="u-row-wrap">
             <span class="card-title">${escHtml(t('timelineTitle'))}</span>
             ${isPinned
               ? `<span class="pill pill-accent mono">${escHtml(t('pinnedStep'))} #${state.pinnedSeq + 1}</span>
@@ -57,7 +57,7 @@
               <div class="filter-bar">
                 ${activeSnap.flags.map(f => {
                   const fm = AGY.charts.FLAG_ICONS[f];
-                  return fm ? `<span class="pill" style="color:${fm.color};border-color:${fm.color}">${fm.symbol} ${escHtml(t(fm.i18n))}</span>` : '';
+                  return fm ? `<span class="pill" style="color:${fm.color};border-color:${fm.color}">${AGY.icons.svg(fm.icon, { size: 11 })} ${escHtml(t(fm.i18n))}</span>` : '';
                 }).join('')}
               </div>
             ` : ''}
@@ -65,11 +65,11 @@
 
           <!-- 3-Row Step Brief -->
           <div class="step-brief">
-            <div class="brief-row" data-brief-cat="user">
+            <div class="brief-row" role="button" tabindex="0" data-brief-cat="user">
               <span class="brief-tag">${escHtml(t('stepBriefUser'))}</span>
               <span class="brief-text">${escHtml(activeSnap.brief?.user || '—')}</span>
             </div>
-            <div class="brief-row" data-brief-cat="tool_results">
+            <div class="brief-row" role="button" tabindex="0" data-brief-cat="tool_results">
               <span class="brief-tag">${escHtml(t('stepBriefIn'))}</span>
               <span class="brief-text">${
                 (activeSnap.brief?.inItems || []).length > 0
@@ -77,7 +77,7 @@
                   : '—'
               }</span>
             </div>
-            <div class="brief-row" data-brief-cat="assistant">
+            <div class="brief-row" role="button" tabindex="0" data-brief-cat="assistant">
               <span class="brief-tag">${escHtml(t('stepBriefResp'))}</span>
               <span class="brief-text">${
                 escHtml(

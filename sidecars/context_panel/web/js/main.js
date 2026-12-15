@@ -21,6 +21,7 @@
       billingDay: 0,
     },
     settingsOpen: false,
+    auxTelemetryOpen: false,
     update: {
       info: null,
       checking: false,
@@ -144,16 +145,8 @@
   }
 
   function renderThemeIconSvg(mode) {
-    if (mode === 'dark') {
-      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.2 9.8A5.4 5.4 0 0 1 6.2 2.8a5.5 5.5 0 1 0 7 7Z"/></svg>';
-    }
-    if (mode === 'light') {
-      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>';
-    }
-    if (mode === 'hc') {
-      return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M8 2.4a5.6 5.6 0 0 1 0 11.2V2.4Z" fill="currentColor" stroke="none"/></svg>';
-    }
-    return '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.6" width="12" height="8.4" rx="1.6"/><path d="M5.5 13.4h5M8 11v2.4"/></svg>';
+    const safeMode = normalizeThemeMode(mode);
+    return AGY.icons.svg(`theme-${safeMode}`, { size: 13 });
   }
 
   function getThemeLabels(mode, t) {
@@ -190,10 +183,10 @@
         </div>
         ${isAuxPane
           ? (shortId
-              ? `<span class="pill mono" title="${escHtml(appState.sessionId)}" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${escHtml(activeTitle || shortId)}${activeTitle ? ` · ${escHtml(shortId)}` : ''}</span>`
+              ? `<span class="pill mono u-trunc-220" data-tip="${escHtml(appState.sessionId)}">${escHtml(activeTitle || shortId)}${activeTitle ? ` · ${escHtml(shortId)}` : ''}</span>`
               : '')
             + (viewingChildInAux
-              ? `<button class="btn btn-sm" id="btn-back-host-session">← ${escHtml(t('backToCurrentSession'))}</button>`
+              ? `<button class="btn btn-sm" id="btn-back-host-session">${AGY.icons.svg('arrow-left', { size: 12 })} ${escHtml(t('backToCurrentSession'))}</button>`
               : '')
           : ((appState.page === 'context' || appState.page === 'fleet') && appState.sessionsList.length > 0
               ? `<select class="select session-select" id="top-session-select">${sessOptions}</select>`
@@ -208,16 +201,23 @@
           const curLabels = getThemeLabels(curMode, t);
           const nextLabels = getThemeLabels(nextMode, t);
           const tip = t('themeToggleTip').replace('{mode}', curLabels.fullLabel).replace('{next}', nextLabels.fullLabel);
-          return `<button type="button" class="btn btn-sm btn-theme" id="btn-theme" data-theme-mode="${escHtml(curMode)}" title="${escHtml(tip)}" aria-label="${escHtml(tip)}">${renderThemeIconSvg(curMode)}<span class="btn-theme-label">${escHtml(curLabels.shortLabel)}</span></button>`;
+          return `<button type="button" class="btn btn-sm btn-theme" id="btn-theme" data-theme-mode="${escHtml(curMode)}" data-tip="${escHtml(tip)}" aria-label="${escHtml(tip)}">${renderThemeIconSvg(curMode)}<span class="btn-theme-label">${escHtml(curLabels.shortLabel)}</span></button>`;
         })()}
         <button class="btn btn-sm" id="btn-lang">${escHtml(t('langToggle'))}</button>
         <button class="btn btn-sm" id="btn-settings">${escHtml(t('settings'))}</button>
       </div>
     `;
 
-    topbar.querySelectorAll('[data-nav]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const nextPage = btn.getAttribute('data-nav');
+    bindTopbarEvents(topbar);
+  }
+
+  function bindTopbarEvents(topbar) {
+    if (topbar._agyBound) return;
+    topbar._agyBound = true;
+    topbar.addEventListener('click', (ev) => {
+      const navBtn = ev.target?.closest?.('[data-nav]');
+      if (navBtn) {
+        const nextPage = navBtn.getAttribute('data-nav');
         if (isAuxPane && nextPage === 'insights') return;
         if (nextPage !== appState.page) {
           appState.page = nextPage;
@@ -228,81 +228,70 @@
           }
           loadActivePage(false);
         }
-      });
-    });
-
-    const backHostBtn = topbar.querySelector('#btn-back-host-session');
-    if (backHostBtn) {
-      backHostBtn.addEventListener('click', () => {
+        return;
+      }
+      if (ev.target?.closest?.('#btn-back-host-session')) {
         if (appState.hostSessionId) openContextFor(appState.hostSessionId);
-      });
-    }
-
-    const sessSel = topbar.querySelector('#top-session-select');
-    if (sessSel) {
-      sessSel.addEventListener('change', () => {
-        saveCurrentSessionToCache();
-        const nextId = sessSel.value;
-        appState.sessionId = nextId;
-        appState.emptyReason = '';
-        appState.timeline.pinnedSeq = -1;
-        appState.timeline.hoveredSeq = -1;
-        appState.calls.page = 1;
-        appState.browser.openItems.clear();
-        resetContextLimits();
-        if (!hydrateSessionFromCache(nextId)) {
-          appState.sessionData = null;
-          appState.stepData = null;
-          clearSessionCaches();
-        }
-        appState.fleet.data = null;
-        appState.fleet.signature = '';
-        appState.fleet.selectedAgent = '';
-        appState.fleet.selectedTask = '';
-        paneDirty.context = true;
-        paneDirty.fleet = true;
-        renderTopbar();
-        renderMain();
-        if (appState.page === 'fleet') loadFleet(true);
-        else loadContextSession();
-      });
-    }
-
-    const refBtn = topbar.querySelector('#btn-refresh');
-    if (refBtn) refBtn.addEventListener('click', () => { void handleManualRefresh(); });
-
-    const themeBtn = topbar.querySelector('#btn-theme');
-    if (themeBtn) {
-      themeBtn.addEventListener('click', () => {
+        return;
+      }
+      if (ev.target?.closest?.('#btn-refresh')) {
+        void handleManualRefresh();
+        return;
+      }
+      if (ev.target?.closest?.('#btn-theme')) {
         const curMode = normalizeThemeMode(appState.prefs.themeMode);
         const nextMode = THEME_MODES[(THEME_MODES.indexOf(curMode) + 1) % THEME_MODES.length];
         savePrefPatch({ themeMode: nextMode });
-      });
-    }
-
-    const langBtn = topbar.querySelector('#btn-lang');
-    if (langBtn) {
-      langBtn.addEventListener('click', () => {
+        return;
+      }
+      if (ev.target?.closest?.('#btn-lang')) {
         const nextLang = AGY.i18n.getLang() === 'zh' ? 'en' : 'zh';
         savePrefPatch({ lang: nextLang });
-      });
-    }
-
-    const setBtn = topbar.querySelector('#btn-settings');
-    if (setBtn) {
-      setBtn.addEventListener('click', () => openSettingsDrawer());
-    }
+        return;
+      }
+      if (ev.target?.closest?.('#btn-settings')) {
+        openSettingsDrawer();
+      }
+    });
+    topbar.addEventListener('change', (ev) => {
+      const sessSel = ev.target?.closest?.('#top-session-select');
+      if (!sessSel) return;
+      saveCurrentSessionToCache();
+      const nextId = sessSel.value;
+      appState.sessionId = nextId;
+      appState.emptyReason = '';
+      appState.timeline.pinnedSeq = -1;
+      appState.timeline.hoveredSeq = -1;
+      appState.calls.page = 1;
+      appState.browser.openItems.clear();
+      resetContextLimits();
+      if (!hydrateSessionFromCache(nextId)) {
+        appState.sessionData = null;
+        appState.stepData = null;
+        clearSessionCaches();
+      }
+      appState.fleet.data = null;
+      appState.fleet.signature = '';
+      appState.fleet.selectedAgent = '';
+      appState.fleet.selectedTask = '';
+      paneDirty.context = true;
+      paneDirty.fleet = true;
+      renderTopbar();
+      renderMain();
+      if (appState.page === 'fleet') loadFleet(true);
+      else loadContextSession();
+    });
   }
 
   function renderRefreshButtonContent() {
     const { t, escHtml } = AGY.i18n;
     if (manualRefreshing) {
-      return `<span class="refresh-icon is-spinning">↻</span>${escHtml(t('refreshing'))}`;
+      return `${AGY.icons.svg('refresh', { size: 13, spin: true, className: 'refresh-icon' })}${escHtml(t('refreshing'))}`;
     }
     if (manualRefreshDone) {
-      return `<span>✓</span>${escHtml(t('refreshed'))}`;
+      return `${AGY.icons.svg('check', { size: 13 })}${escHtml(t('refreshed'))}`;
     }
-    return `<span class="refresh-icon">↻</span>${escHtml(t('refresh'))}`;
+    return `${AGY.icons.svg('refresh', { size: 13, className: 'refresh-icon' })}${escHtml(t('refresh'))}`;
   }
 
   function updateRefreshButtonUi() {
@@ -337,9 +326,60 @@
     }
   }
 
+  let lastSettingsTrigger = null;
+
+  function captureFocusState(root) {
+    const active = document.activeElement;
+    if (!active || !active.id) return null;
+    if (root && !root.contains(active)) return null;
+    const isText = active.tagName === 'INPUT' || active.tagName === 'TEXTAREA';
+    return {
+      id: active.id,
+      selectionStart: isText && typeof active.selectionStart === 'number' ? active.selectionStart : null,
+      selectionEnd: isText && typeof active.selectionEnd === 'number' ? active.selectionEnd : null,
+      selectionDirection: isText && typeof active.selectionDirection === 'string' ? active.selectionDirection : undefined,
+    };
+  }
+
+  function restoreFocusState(root, snap) {
+    if (!snap || !snap.id) return;
+    const target = (root && root.querySelector(`#${snap.id}`)) || document.getElementById(snap.id);
+    if (!target || typeof target.focus !== 'function') return;
+    target.focus({ preventScroll: true });
+    if (snap.selectionStart !== null && typeof target.setSelectionRange === 'function') {
+      const len = typeof target.value === 'string' ? target.value.length : 0;
+      const start = Math.min(snap.selectionStart, len);
+      const end = snap.selectionEnd !== null ? Math.min(snap.selectionEnd, len) : start;
+      try {
+        target.setSelectionRange(start, end, snap.selectionDirection);
+      } catch {
+        // some input types (e.g. number) reject setSelectionRange
+      }
+    }
+  }
+
+  function closeSettingsDrawer() {
+    if (!appState.settingsOpen) return;
+    appState.settingsOpen = false;
+    renderSettings();
+    const fallback = document.getElementById('btn-settings');
+    const target = lastSettingsTrigger && document.contains(lastSettingsTrigger) ? lastSettingsTrigger : fallback;
+    lastSettingsTrigger = null;
+    if (target && typeof target.focus === 'function') {
+      target.focus({ preventScroll: true });
+    }
+  }
+
   function openSettingsDrawer() {
+    if (!appState.settingsOpen) {
+      lastSettingsTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     appState.settingsOpen = true;
     renderSettings();
+    const panel = document.getElementById('settings-drawer-panel');
+    if (panel && typeof panel.focus === 'function') {
+      panel.focus({ preventScroll: true });
+    }
     if (!appState.update.info && !appState.update.checking) {
       void loadUpdateStatus({ autoCheck: false });
     }
@@ -351,10 +391,7 @@
     if (!el) return;
     AGY.views.settings.render(el, appState.prefs, appState.settingsOpen, {
       update: appState.update,
-      onClose: () => {
-        appState.settingsOpen = false;
-        renderSettings();
-      },
+      onClose: () => closeSettingsDrawer(),
       onSavePref: (patch) => savePrefPatch(patch),
       onCheckUpdate: () => checkForUpdates(true),
       onApplyUpdate: () => applyUpdate(),
@@ -999,20 +1036,9 @@
       }
       const host = document.getElementById('ctx-browser-host');
       if (host) {
-        const prevInput = host.querySelector('#br-search');
-        const wasFocused = prevInput && document.activeElement === prevInput;
-        const selStart = wasFocused ? prevInput.selectionStart : null;
-        const selEnd = wasFocused ? prevInput.selectionEnd : null;
+        const focusSnap = captureFocusState(host);
         renderBrowserSection(host);
-        if (wasFocused) {
-          const nextInput = host.querySelector('#br-search');
-          if (nextInput) {
-            nextInput.focus();
-            if (selStart !== null && selEnd !== null) {
-              nextInput.setSelectionRange(selStart, selEnd);
-            }
-          }
-        }
+        restoreFocusState(host, focusSnap);
       } else {
         paneDirty.context = true;
       }
@@ -1035,7 +1061,9 @@
 
     if (appState.page === 'insights' && !isAuxPane) {
       paneDirty.insights = false;
+      const focusSnap = captureFocusState(pane);
       AGY.views.insights.render(pane, appState.insightsData, appState.insightsFilters, insightsCallbacks());
+      restoreFocusState(pane, focusSnap);
       return;
     }
 
@@ -1067,7 +1095,21 @@
     }
 
     paneDirty.context = false;
-    pane.innerHTML = `
+    pane.innerHTML = isAuxPane ? `
+      <div id="ctx-current-host"></div>
+      <div id="ctx-stats-host" style="display:flex;flex-direction:column;gap:10px"></div>
+      <div id="ctx-models-host"></div>
+      <div class="grid-timeline-browser">
+        <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+          <div id="ctx-timeline-host"></div>
+        </div>
+        <div id="ctx-browser-host"></div>
+      </div>
+      <div id="ctx-calls-host" class="ctx-below-fold"></div>
+      <div id="ctx-events-host" class="ctx-below-fold"></div>
+      <div id="ctx-files-host" class="ctx-below-fold"></div>
+      <div id="ctx-commands-host" class="ctx-below-fold"></div>
+    ` : `
       <div id="ctx-stats-host" style="display:flex;flex-direction:column;gap:12px"></div>
       <div id="ctx-models-host"></div>
       <div class="grid-timeline-browser">
@@ -1121,6 +1163,10 @@
   function renderStatsSection(host) {
     AGY.views.stats.render(host, appState.sessionData, {
       speedMode: appState.speedMode,
+      auxTelemetryOpen: appState.auxTelemetryOpen,
+      onToggleAuxTelemetry: (isOpen) => {
+        appState.auxTelemetryOpen = Boolean(isOpen);
+      },
       onChangeSpeedMode: (mode) => {
         appState.speedMode = mode === 'e2e' ? 'e2e' : 'decode';
         renderStatsSection(host);
@@ -1137,6 +1183,11 @@
         } else if (target === 'current-context') {
           document.getElementById('ctx-current-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (target === 'token-stats') {
+          const auxDetails = document.getElementById('aux-telemetry-details');
+          if (auxDetails && !auxDetails.open) {
+            auxDetails.open = true;
+            appState.auxTelemetryOpen = true;
+          }
           (document.getElementById('ctx-token-donut')?.closest('.card') || document.getElementById('ctx-token-donut'))
             ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (target === 'calls') {
@@ -1160,10 +1211,7 @@
           document.getElementById('ctx-files-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
       },
-      onOpenSettings: () => {
-        appState.settingsOpen = true;
-        renderSettings();
-      },
+      onOpenSettings: () => openSettingsDrawer(),
       onGoInsights: !isAuxPane
         ? () => {
             appState.page = 'insights';
@@ -1434,11 +1482,11 @@
         renderFilesSection(host);
       },
       onSearch: (q) => {
+        const focusSnap = captureFocusState(host);
         appState.files.search = q;
         appState.files.limit = 50;
         renderFilesSection(host);
-        const inp = host.querySelector('#fa-search');
-        if (inp) { inp.focus(); inp.setSelectionRange(q.length, q.length); }
+        restoreFocusState(host, focusSnap || { id: 'fa-search', selectionStart: q.length, selectionEnd: q.length });
       },
       onSort: (s) => {
         appState.files.sortBy = s;
@@ -1483,12 +1531,12 @@
         renderCommandsSection(host);
       },
       onSearch: (q) => {
+        const focusSnap = captureFocusState(host);
         appState.commands.search = q;
         appState.commands.limit = 50;
         if (q !== appState.commands.program) appState.commands.program = '';
         renderCommandsSection(host);
-        const inp = host.querySelector('#cmd-search');
-        if (inp) { inp.focus(); inp.setSelectionRange(q.length, q.length); }
+        restoreFocusState(host, focusSnap || { id: 'cmd-search', selectionStart: q.length, selectionEnd: q.length });
       },
       onSelectProgram: (prog, queryStr) => {
         appState.commands.program = prog;
@@ -1555,6 +1603,26 @@
     renderMain();
     await loadActivePage();
 
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && appState.settingsOpen) {
+        ev.preventDefault();
+        closeSettingsDrawer();
+        return;
+      }
+      if (ev.key !== 'Enter' && ev.key !== ' ') return;
+      const target = ev.target;
+      if (!target || typeof target.getAttribute !== 'function') return;
+      if (/^(INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY)$/.test(target.tagName)) return;
+      if (target.getAttribute('role') === 'button' && target.getAttribute('tabindex') === '0') {
+        ev.preventDefault();
+        if (typeof target.click === 'function') {
+          target.click();
+        } else {
+          target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        }
+      }
+    });
+
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
         loadActivePage(false);
@@ -1591,6 +1659,31 @@
         loadContextSession();
       }
     }, 3000);
+
+    // Lightweight 1s live TTL countdown updater without re-rendering cards
+    setInterval(() => {
+      if (document.hidden || appState.page !== 'context') return;
+      const { t } = AGY.i18n;
+      const now = Date.now();
+      document.querySelectorAll('.cache-ttl-badge[data-cache-ttl-ms]').forEach((el) => {
+        const lastMs = Number(el.getAttribute('data-cache-ttl-ms')) || 0;
+        if (lastMs <= 0) return;
+        const warnSec = Number(el.getAttribute('data-cache-warn')) || 180;
+        const expireSec = Number(el.getAttribute('data-cache-expire')) || 300;
+        const elapsedSec = Math.max(0, Math.floor((now - lastMs) / 1000));
+        const elapsedText = elapsedSec >= 3600
+          ? '>60m'
+          : elapsedSec >= 60
+            ? `${Math.floor(elapsedSec / 60)}m${elapsedSec % 60 > 0 ? `${elapsedSec % 60}s` : ''}`
+            : `${elapsedSec}s`;
+        const cls = elapsedSec >= expireSec ? 'is-expired' : elapsedSec >= warnSec ? 'is-warning' : 'is-fresh';
+        const label = elapsedSec >= expireSec ? t('cacheTtlExpired') : elapsedSec >= warnSec ? t('cacheTtlWarn') : t('cacheTtlFresh');
+        el.classList.remove('is-fresh', 'is-warning', 'is-expired');
+        el.classList.add(cls);
+        const nextText = `${label} ${elapsedText}`;
+        if (el.textContent !== nextText) el.textContent = nextText;
+      });
+    }, 1000);
   }
 
   if (document.readyState === 'loading') {

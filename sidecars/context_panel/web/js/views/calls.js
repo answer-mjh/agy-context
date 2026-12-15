@@ -175,7 +175,7 @@
                   const rLabel = missReasonLabel(s.cacheMissReason, t);
                   if (rLabel) cacheTitleParts.push(rLabel);
                 }
-                const cacheTitleAttr = cacheTitleParts.length > 0 ? ` title="${escHtml(cacheTitleParts.join(' · '))}"` : '';
+                const cacheTitleAttr = cacheTitleParts.length > 0 ? ` data-tip="${escHtml(cacheTitleParts.join('\n'))}"` : '';
                 const cacheHtml = hasPrompt
                   ? `<span class="${rate >= 0.5 ? 'calls-cache-hi' : ''}">${ratePct.toFixed(2)}%</span>${startPill ? ` ${startPill}` : ''}${switchPill ? ` ${switchPill}` : ''}${missPill ? ` ${missPill}` : ''}`
                   : `<span class="calls-muted">—</span>`;
@@ -192,11 +192,11 @@
                 const speedTip = t('speedColTooltip').replace('{decode}', decStr).replace('{e2e}', e2eStr);
                 let speedHtml = `<span class="calls-muted">—</span>`;
                 if (shownNum > 0) {
-                  speedHtml = `<span title="${escHtml(speedTip)}">${shownNum.toFixed(1)} tok/s</span>`;
+                  speedHtml = `<span data-tip="${escHtml(speedTip)}">${shownNum.toFixed(1)} tok/s</span>`;
                 } else if (speedMode === 'decode' && s.isShortSample) {
                   const rawStr = Number(s.rawTokensPerSec) > 0 ? Number(s.rawTokensPerSec).toFixed(1) : '0';
                   const tip = t('callsShortSampleTip').replace('{speed}', rawStr);
-                  speedHtml = `<span class="calls-short-sample" title="${escHtml(tip)}">${escHtml(t('callsShortSample'))}</span>`;
+                  speedHtml = `<span class="calls-short-sample" data-tip="${escHtml(tip)}">${escHtml(t('callsShortSample'))}</span>`;
                 }
 
                 let statusCls = 'is-ok';
@@ -213,7 +213,7 @@
                 return `
                   <tr class="calls-row${s.isCheckpoint ? ' is-checkpoint' : ''} ${s.seq === pinnedSeq ? 'is-pinned' : ''}" data-call-seq="${s.seq}">
                     <td class="calls-muted mono">${escHtml(timeStr)}</td>
-                    <td class="calls-model-cell" title="${escHtml(modelTip)}">
+                    <td class="calls-model-cell" data-tip="${escHtml(modelTip)}">
                       <span class="calls-model-wrap">
                         <span class="mono">${escHtml(modelName)}</span>${roleBadge}
                       </span>
@@ -249,38 +249,12 @@
       `;
     };
 
-    const bindBody = (bodyEl) => {
-      if (!bodyEl) return;
-      bodyEl.addEventListener('change', (e) => {
-        if (e.target && e.target.id === 'calls-page-size') {
-          callbacks?.onChangePageSize?.(Number(e.target.value) || 20);
-        }
-      });
-      bodyEl.addEventListener('click', (e) => {
-        const prevBtn = e.target?.closest?.('#calls-prev');
-        if (prevBtn) {
-          if (safePage > 1) callbacks?.onChangePage?.(safePage - 1);
-          return;
-        }
-        const nextBtn = e.target?.closest?.('#calls-next');
-        if (nextBtn) {
-          if (safePage < totalPages) callbacks?.onChangePage?.(safePage + 1);
-          return;
-        }
-        const row = e.target?.closest?.('[data-call-seq]');
-        if (row) {
-          const seq = Number(row.getAttribute('data-call-seq'));
-          if (Number.isFinite(seq) && seq >= 0) callbacks?.onJumpSeq?.(seq);
-        }
-      });
-    };
-
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="u-row-wrap">
             <button class="calls-fold-btn" id="calls-toggle" type="button" aria-expanded="${!isCollapsed}">
-              <span class="calls-chevron">${isCollapsed ? '▸' : '▾'}</span>
+              <span class="calls-chevron ui-chevron ${isCollapsed ? '' : 'is-open'}">${AGY.icons.svg('chevron-right', { size: 11 })}</span>
               <span class="card-title">${escHtml(t('callsTitle'))}</span>
             </button>
             <span class="pill mono">${escHtml(countLabel)}</span>
@@ -317,29 +291,49 @@
       if (!isCollapsed && !bodyBuilt && bodyEl) {
         bodyBuilt = true;
         bodyEl.innerHTML = buildBodyHtml();
-        bindBody(bodyEl);
       }
       if (bodyEl) bodyEl.hidden = isCollapsed;
       if (filtersEl) filtersEl.hidden = isCollapsed;
-      if (chevEl) chevEl.textContent = isCollapsed ? '▸' : '▾';
+      if (chevEl) chevEl.classList.toggle('is-open', !isCollapsed);
       if (foldBtn) foldBtn.setAttribute('aria-expanded', String(!isCollapsed));
       if (actionBtn) actionBtn.textContent = isCollapsed ? t('callsExpand') : t('callsCollapse');
       callbacks?.onToggleCollapse?.(isCollapsed, { silent: true });
     };
-    container.querySelector('#calls-toggle')?.addEventListener('click', toggleHandler);
-    container.querySelector('#calls-fold-action')?.addEventListener('click', toggleHandler);
 
-    container.querySelectorAll('[data-call-filter]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onChangeFilter?.(btn.getAttribute('data-call-filter') || 'all'));
-    });
-
-    container.querySelectorAll('[data-speed-mode]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onChangeSpeedMode?.(btn.getAttribute('data-speed-mode') || 'decode'));
-    });
-
-    if (bodyBuilt) {
-      bindBody(container.querySelector('.calls-body'));
-    }
+    container.onclick = (e) => {
+      if (e.target?.closest?.('#calls-toggle, #calls-fold-action')) {
+        toggleHandler();
+        return;
+      }
+      const filterBtn = e.target?.closest?.('[data-call-filter]');
+      if (filterBtn) {
+        callbacks?.onChangeFilter?.(filterBtn.getAttribute('data-call-filter') || 'all');
+        return;
+      }
+      const speedBtn = e.target?.closest?.('[data-speed-mode]');
+      if (speedBtn) {
+        callbacks?.onChangeSpeedMode?.(speedBtn.getAttribute('data-speed-mode') || 'decode');
+        return;
+      }
+      if (e.target?.closest?.('#calls-prev')) {
+        if (safePage > 1) callbacks?.onChangePage?.(safePage - 1);
+        return;
+      }
+      if (e.target?.closest?.('#calls-next')) {
+        if (safePage < totalPages) callbacks?.onChangePage?.(safePage + 1);
+        return;
+      }
+      const row = e.target?.closest?.('[data-call-seq]');
+      if (row) {
+        const seq = Number(row.getAttribute('data-call-seq'));
+        if (Number.isFinite(seq) && seq >= 0) callbacks?.onJumpSeq?.(seq);
+      }
+    };
+    container.onchange = (e) => {
+      if (e.target?.id === 'calls-page-size') {
+        callbacks?.onChangePageSize?.(Number(e.target.value) || 20);
+      }
+    };
   }
 
   AGY.views = AGY.views || {};

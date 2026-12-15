@@ -89,9 +89,9 @@
     container.innerHTML = `
       <div class="card">
         <div class="card-header">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="u-row-wrap">
             <button class="calls-fold-btn" id="ev-toggle" type="button" aria-expanded="${!isCollapsed}">
-              <span class="calls-chevron">${isCollapsed ? '▸' : '▾'}</span>
+              <span class="calls-chevron ui-chevron ${isCollapsed ? '' : 'is-open'}">${AGY.icons.svg('chevron-right', { size: 11 })}</span>
               <span class="card-title">${escHtml(t('eventsTitle'))}</span>
             </button>
             <span class="pill mono">${all.length}</span>
@@ -127,17 +127,21 @@
       }
       if (bodyEl) bodyEl.hidden = isCollapsed;
       if (filtersEl) filtersEl.hidden = isCollapsed;
-      if (chevEl) chevEl.textContent = isCollapsed ? '▸' : '▾';
+      if (chevEl) chevEl.classList.toggle('is-open', !isCollapsed);
       if (foldBtn) foldBtn.setAttribute('aria-expanded', String(!isCollapsed));
       if (actionBtn) actionBtn.textContent = isCollapsed ? t('callsExpand') : t('callsCollapse');
       callbacks?.onToggleCollapse?.(isCollapsed, { silent: true });
     };
-    container.querySelector('#ev-toggle')?.addEventListener('click', toggleHandler);
-    container.querySelector('#ev-fold-action')?.addEventListener('click', toggleHandler);
-
-    container.querySelectorAll('[data-evtype]').forEach(btn => {
-      btn.addEventListener('click', () => callbacks?.onChangeType?.(btn.getAttribute('data-evtype')));
-    });
+    container.onclick = (e) => {
+      if (e.target?.closest?.('#ev-toggle, #ev-fold-action')) {
+        toggleHandler();
+        return;
+      }
+      const evBtn = e.target?.closest?.('[data-evtype]');
+      if (evBtn) {
+        callbacks?.onChangeType?.(evBtn.getAttribute('data-evtype'));
+      }
+    };
 
     if (bodyBuilt) {
       bindBody(container.querySelector('.ev-body'));

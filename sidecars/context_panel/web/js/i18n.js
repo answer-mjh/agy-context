@@ -164,6 +164,7 @@
       noSessions: '当前筛选条件下没有匹配的会话。',
       // Context Dashboard
       contextStats: '上下文统计',
+      auxDetailedTelemetry: '详细遥测与元数据',
       tokenStats: 'Token 统计',
       timingStats: '耗时统计',
       turns: '轮次',
@@ -593,6 +594,7 @@
       sessionsTitle: 'Sessions',
       noSessions: 'No matching sessions in the selected filter.',
       contextStats: 'Context Stats',
+      auxDetailedTelemetry: 'Detailed telemetry & metadata',
       tokenStats: 'Token Stats',
       timingStats: 'Timing Stats',
       turns: 'Turns',
