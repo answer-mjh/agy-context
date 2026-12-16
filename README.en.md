@@ -106,6 +106,9 @@ Antigravity does not auto-update third-party plugins. agy-context **0.1.6+** che
 
 ## Changelog
 
+### v0.1.15
+- **Restored unified context dashboard layout in the aux side pane**: removed the `v0.1.14` aux-only card reordering (pinning Current Context to top), 2×2 `.aux-hero-strip` split, and collapsible "Detailed telemetry & metadata" (`<details id="aux-telemetry-details">`) drawer so the side pane shares the same module order and full 9-tile stats strip as the main view while keeping all other SVG icon, popover, TTL tick, and stylesheet deduplication improvements.
+
 ### v0.1.14
 - **Aligned weekly quota charts, 5-minute slices, and per-pool breakdown**: reconciled staggered per-pool weekly cycles (e.g., Gemini vs. Claude/GPT) at 5-minute slice granularity so pre-reset skills/tools/commands never leak across cycle boundaries, aligned 7-day chart totals and 8-week heatmap `inCycle` cells with KPIs, and handled cycle rollover ETag invalidation and untouched-pool zeroing.
 - **UI architecture, accessibility & stylesheet polish**: introduced a unified inline SVG icon system (`AGY.icons`) and declarative rich Tooltip/Popover (`data-tip` / `data-popover`); migrated topbar, charts, and view handlers to event delegation with search focus preservation, `Escape`-to-close dialog a11y, `:focus-visible` rings, and collapsible aux-pane secondary telemetry; added 1s in-place cache TTL countdown ticks, semantic theme tokens, and deduplicated 67 repeated selector overrides in `app.css`.
