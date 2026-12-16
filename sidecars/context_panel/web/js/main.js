@@ -21,7 +21,6 @@
       billingDay: 0,
     },
     settingsOpen: false,
-    auxTelemetryOpen: false,
     update: {
       info: null,
       checking: false,
@@ -1095,21 +1094,7 @@
     }
 
     paneDirty.context = false;
-    pane.innerHTML = isAuxPane ? `
-      <div id="ctx-current-host"></div>
-      <div id="ctx-stats-host" style="display:flex;flex-direction:column;gap:10px"></div>
-      <div id="ctx-models-host"></div>
-      <div class="grid-timeline-browser">
-        <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
-          <div id="ctx-timeline-host"></div>
-        </div>
-        <div id="ctx-browser-host"></div>
-      </div>
-      <div id="ctx-calls-host" class="ctx-below-fold"></div>
-      <div id="ctx-events-host" class="ctx-below-fold"></div>
-      <div id="ctx-files-host" class="ctx-below-fold"></div>
-      <div id="ctx-commands-host" class="ctx-below-fold"></div>
-    ` : `
+    pane.innerHTML = `
       <div id="ctx-stats-host" style="display:flex;flex-direction:column;gap:12px"></div>
       <div id="ctx-models-host"></div>
       <div class="grid-timeline-browser">
@@ -1163,10 +1148,6 @@
   function renderStatsSection(host) {
     AGY.views.stats.render(host, appState.sessionData, {
       speedMode: appState.speedMode,
-      auxTelemetryOpen: appState.auxTelemetryOpen,
-      onToggleAuxTelemetry: (isOpen) => {
-        appState.auxTelemetryOpen = Boolean(isOpen);
-      },
       onChangeSpeedMode: (mode) => {
         appState.speedMode = mode === 'e2e' ? 'e2e' : 'decode';
         renderStatsSection(host);
@@ -1183,11 +1164,6 @@
         } else if (target === 'current-context') {
           document.getElementById('ctx-current-host')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (target === 'token-stats') {
-          const auxDetails = document.getElementById('aux-telemetry-details');
-          if (auxDetails && !auxDetails.open) {
-            auxDetails.open = true;
-            appState.auxTelemetryOpen = true;
-          }
           (document.getElementById('ctx-token-donut')?.closest('.card') || document.getElementById('ctx-token-donut'))
             ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (target === 'calls') {

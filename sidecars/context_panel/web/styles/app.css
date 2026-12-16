@@ -3781,68 +3781,6 @@ body[data-view="aux"] .dsh-stat-strip {
   gap: 7px;
 }
 
-body[data-view="aux"] .aux-hero-strip {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-body[data-view="aux"] .aux-hero-strip > .dsh-stat-tile--rich {
-  grid-column: span 1;
-}
-
-.aux-telemetry-details {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--card-shadow);
-  overflow: hidden;
-}
-
-.aux-telemetry-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  cursor: pointer;
-  user-select: none;
-  list-style: none;
-}
-
-.aux-telemetry-summary::-webkit-details-marker {
-  display: none;
-}
-
-.aux-telemetry-details[open] > .aux-telemetry-summary .ui-chevron {
-  transform: rotate(90deg);
-}
-
-.aux-telemetry-summary:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-.aux-telemetry-meta {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-muted);
-  margin-left: auto;
-}
-
-.aux-telemetry-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 0 10px 10px;
-  border-top: 1px solid var(--border);
-}
-
-.aux-telemetry-body > .dsh-sess-top {
-  margin-top: 10px;
-}
-
 /* Unified Keyboard Focus Ring (:focus-visible) */
 :where(
   button,
@@ -3927,9 +3865,6 @@ body[data-view="aux"] .legend-item {
   .dsh-stat-strip > .dsh-stat-tile--rich,
   .dsh-stat-strip > .dsh-stat-tile--events {
     grid-column: 1 / -1;
-  }
-  body[data-view="aux"] .aux-hero-strip > .dsh-stat-tile--rich {
-    grid-column: span 1;
   }
 }
 

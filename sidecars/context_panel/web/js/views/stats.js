@@ -238,9 +238,6 @@
     const iconSkillsSvg = AGY.icons.svg('sparkles', { size: 16 });
     const iconUserSvg = AGY.icons.svg('message', { size: 16 });
 
-    const isAux = document.body.getAttribute('data-view') === 'aux';
-    const auxTelemetryOpen = Boolean(callbacks?.auxTelemetryOpen);
-
     const richTilesHtml = `
             <div class="dsh-stat-tile dsh-stat-tile--rich" role="button" tabindex="0" data-tone="${cacheTone}" data-jump="token-stats" data-tip="${escHtml(cacheTitle)}">
               <div class="dsh-tile-top">
@@ -376,25 +373,7 @@
               </div>
             </div>`;
 
-    const statsTopHtml = isAux ? `
-      <div class="card aux-hero-card">
-        <div class="card-header">
-          <span class="card-title">${AGY.icons.svg('layers', { size: 14 })} ${escHtml(t('contextStats'))}</span>
-          <span class="card-subtitle mono">${escHtml(meta.title || '')}</span>
-        </div>
-        <div class="dsh-stat-strip aux-hero-strip">${richTilesHtml}</div>
-      </div>
-      <details class="aux-telemetry-details" id="aux-telemetry-details"${auxTelemetryOpen ? ' open' : ''}>
-        <summary class="aux-telemetry-summary">
-          <span class="ui-chevron u-muted">${AGY.icons.svg('chevron-right', { size: 11 })}</span>
-          <span>${escHtml(t('auxDetailedTelemetry'))}</span>
-          <span class="mono aux-telemetry-meta">${turnsCount}T · ${reqsCount} req · ${escHtml(fmtCost(cs.cost || 0))}</span>
-        </summary>
-        <div class="aux-telemetry-body">
-          <div class="dsh-sess-top">
-            <div class="card">
-              <div class="dsh-stat-strip">${miniTilesHtml}</div>
-    ` : `
+    container.innerHTML = `
       <!-- Row 1: Context Stats (Left) + Plugin Info (Right) -->
       <div class="dsh-sess-top">
         <div class="card">
@@ -408,9 +387,6 @@
             ${richTilesHtml}
             ${miniTilesHtml}
           </div>
-    `;
-
-    container.innerHTML = statsTopHtml + `
 
           <!-- Detailed Metadata Grid (Left: I/O + Tools + Commands | Right: Model & Billing) -->
           <div class="dsh-meta-grid">
@@ -597,7 +573,6 @@
           ${AGY.charts.renderTimingRibbonHtml(timeline?.steps || [], tm.totalActiveMs || 0)}
         </div>
       </div>
-      ${isAux ? '</div></details>' : ''}
     `;
 
     // Render Token Donut
@@ -663,13 +638,6 @@
         callbacks?.onJump?.(jumpBtn.getAttribute('data-jump'));
       }
     };
-
-    const auxDetails = container.querySelector('#aux-telemetry-details');
-    if (auxDetails) {
-      auxDetails.addEventListener('toggle', () => {
-        callbacks?.onToggleAuxTelemetry?.(auxDetails.open);
-      });
-    }
   }
 
   function resolveObservationMeta(t, tokenSource, tokenSourceReason) {
